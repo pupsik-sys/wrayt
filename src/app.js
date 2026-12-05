@@ -777,8 +777,8 @@ function setZoom(z, quiet) {
   prefs.zoom = z; savePrefs();
   if (api.setZoom) api.setZoom(z); else document.body.style.zoom = z; // browser preview fallback
   // the sidebar and the Universe buttons go the other way: smaller as the text zooms in, bigger as it zooms out
-  // (on screen they end up at z^-0.6 of their normal size: 66% at 200% zoom, 124% at 70%)
-  document.documentElement.style.setProperty('--ui-zoom', (Math.pow(z, -0.6) / z).toFixed(3));
+  // (on screen they end up at z^-0.4 of their normal size: 76% at 200% zoom, 115% at 70%)
+  document.documentElement.style.setProperty('--ui-zoom', (Math.pow(z, -0.4) / z).toFixed(3));
   document.documentElement.style.setProperty('--app-zoom', z); // the window-drag strip keeps its real size
   if (!quiet) flash('Zoom ' + Math.round(z * 100) + '%');
 }

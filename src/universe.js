@@ -168,6 +168,59 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
     });
   }
 
+  /* ---------- links: a double helix of light between two stars ---------- */
+  // two strands (rose and blue-violet, the colours of the rings) twist around the line between the stars,
+  // each made of a few thin beams. The side of the twist that faces you is brighter, so it reads as 3D;
+  // the helix pinches into each star, turns slowly, and a few sparks travel along it.
+  const STRANDS = [{ ph: 0, c: '255,128,178' }, { ph: Math.PI, c: '150,165,255' }];
+  const BEAMS = [-1.1, 0, 1.1];
+  function helix(A, B, amp, on, seed) {
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy);
+    if (!(L >= 4) || !Number.isFinite(L) || !Number.isFinite(amp)) return; // also skips positions not settled yet (NaN)
+    const nx = -dy / L, ny = dx / L;
+    const n = Math.max(16, Math.min(150, Math.round(L / 5))), CH = 4; // points along the link, drawn in chunks of CH
+    const turns = Math.max(1, L / cam.z / 180), flow = t * 0.7 + seed, boost = on ? 1.9 : 1;
+    const at = (u, th, off) => { const env = Math.pow(Math.sin(Math.PI * u), 0.75), o = Math.sin(th) * amp * env + off * env;
+      return [A.x + dx * u + nx * o, A.y + dy * u + ny * o]; };
+    g.lineCap = 'round';
+    // a very faint straight core keeps the link readable when the helix is thin
+    g.strokeStyle = `rgba(225,230,255,${0.05 * boost})`; g.lineWidth = 0.6;
+    g.beginPath(); g.moveTo(A.x, A.y); g.lineTo(B.x, B.y); g.stroke();
+    for (const s of STRANDS) {
+      for (const beam of BEAMS) {
+        const wide = beam === 0;
+        for (let i0 = 0; i0 < n; i0 += CH) {
+          const i1 = Math.min(n, i0 + CH), um = (i0 + i1) / 2 / n;
+          const thm = um * turns * 6.283 + flow + s.ph;
+          const depth = 0.5 + 0.5 * Math.cos(thm); // 1 = in front, 0 = behind
+          const fade = Math.pow(Math.sin(Math.PI * um), 0.4); // softer right at the stars
+          g.strokeStyle = `rgba(${s.c},${(wide ? 0.34 : 0.16) * (0.25 + 0.75 * depth) * fade * boost})`;
+          g.lineWidth = (wide ? 1.1 : 0.6) * (0.7 + 0.6 * depth);
+          g.beginPath();
+          for (let i = i0; i <= i1; i++) {
+            const u = i / n, [x, y] = at(u, u * turns * 6.283 + flow + s.ph + beam * 0.16, beam * 1.4);
+            i === i0 ? g.moveTo(x, y) : g.lineTo(x, y);
+          }
+          g.stroke();
+        }
+      }
+      // soft wide glow under the strand
+      g.strokeStyle = `rgba(${s.c},${0.05 * boost})`; g.lineWidth = 5;
+      g.beginPath();
+      for (let i = 0; i <= n; i += 2) { const u = i / n, [x, y] = at(u, u * turns * 6.283 + flow + s.ph, 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke();
+      // sparks travelling along the strand
+      for (let k = 0; k < 2; k++) {
+        const u = (((t * 0.06 + k / 2 + seed * 0.37 + s.ph * 0.1) % 1) + 1) % 1, th = u * turns * 6.283 + flow + s.ph;
+        const [x, y] = at(u, th, 0), d = 0.5 + 0.5 * Math.cos(th), r = 2.4 + 2 * d;
+        const gl = g.createRadialGradient(x, y, 0, x, y, r * 2.2);
+        gl.addColorStop(0, `rgba(255,255,255,${(0.35 + 0.45 * d) * Math.sin(Math.PI * u) * boost})`);
+        gl.addColorStop(0.4, `rgba(${s.c},${0.25 * d * Math.sin(Math.PI * u) * boost})`); gl.addColorStop(1, `rgba(${s.c},0)`);
+        g.fillStyle = gl; g.beginPath(); g.arc(x, y, r * 2.2, 0, 6.283); g.fill();
+      }
+    }
+  }
+
   function frame() {
     if (!running) return;
     t += 0.016; physics();
@@ -189,11 +242,12 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
       g.fillStyle = `rgba(${s.c},${a})`; g.fillRect(s.x, s.y, s.s, s.s);
     });
     // links
+    const zl = Math.min(1.8, Math.pow(cam.z, 0.7));
     links.forEach(({ a, b }) => {
       const A = toS(N[a].x, N[a].y), B = toS(N[b].x, N[b].y); const on = hover === a || hover === b || hd === a || hd === b;
-      const gr = g.createLinearGradient(A.x, A.y, B.x, B.y);
-      gr.addColorStop(0, `rgba(225,230,255,${on ? 0.38 : 0.1})`); gr.addColorStop(0.5, `rgba(225,230,255,${on ? 0.18 : 0.04})`); gr.addColorStop(1, `rgba(225,230,255,${on ? 0.38 : 0.1})`);
-      g.strokeStyle = gr; g.lineWidth = on ? 1 : 0.7; g.beginPath(); g.moveTo(A.x, A.y); g.lineTo(B.x, B.y); g.stroke();
+      // how wide the helix opens: about a fifth of the smaller star's ring
+      const amp = 0.2 * Math.min(S[sizeOf(a)], S[sizeOf(b)]) * Math.max(0.5, zl);
+      helix(A, B, amp, on, (N[a].v ^ N[b].v) % 628 / 100);
     });
     // stars
     // zoomed far out, smaller stars shrink a little more than big ones, so you can still tell them apart
