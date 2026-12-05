@@ -43,11 +43,6 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
   function updateLabel() {
     $('fontName').textContent = selectionFont() || noteFont();
     $('fontName').style.fontFamily = stack($('fontName').textContent);
-    const a = (k, o) => editor.isActive(k, o);
-    document.querySelectorAll('[data-fmt]').forEach((b) => {
-      const f = b.dataset.fmt;
-      b.classList.toggle('on', f.startsWith('h') ? a('heading', { level: +f[1] }) : a(f));
-    });
   }
 
   // The font you picked last keeps going: an empty line you click into writes in it too
@@ -99,27 +94,15 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     updateLabel();
   }
 
-  /* ---- toolbar visibility: near the top, or when text is selected ---- */
-  const bar = $('fmtBar');
-  let hovering = false, pinned = false;
+  /* ---- the font button lives in the sidebar; the picker opens beside it ---- */
+  const side = $('side');
   const refreshBar = () => {
-    const open = hovering || !$('fontPick').classList.contains('hidden');
-    bar.classList.toggle('open', open);
+    const open = !$('fontPick').classList.contains('hidden');
+    $('fontBtn').classList.toggle('on', open);
+    side.classList.toggle('keep', open); // the sidebar stays out while you pick
+    if (!open && !side.matches(':hover')) side.classList.remove('open');
   };
-  bar.addEventListener('mouseenter', () => { hovering = true; refreshBar(); });
-  bar.addEventListener('mouseleave', () => { hovering = false; refreshBar(); });
-  bar.addEventListener('mousedown', (e) => e.preventDefault()); // keep the text selection
-  bar.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-fmt]'); if (!b) return;
-    const f = b.dataset.fmt;
-    if (f.startsWith('h')) isolateLine(editor);
-    const c = editor.chain().focus();
-    if (f.startsWith('h')) c.toggleHeading({ level: +f[1] }).run();
-    else if (f === 'bold') c.toggleBold().run();
-    else if (f === 'highlight') c.toggleHighlight().run();
-    else c.toggleItalic().run();
-    updateLabel();
-  });
+  $('fontBtn').addEventListener('mousedown', (e) => e.preventDefault()); // keep the text selection
 
   /* ---- picker ---- */
   function showPicker() {
@@ -131,9 +114,13 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     const row = (f, removable) => `<div data-font="${esc(f)}" ${removable ? 'data-removable="1"' : ''} style="font-family:${esc(stack(f))}">${esc(f)}<span>${f === cur ? '✓' : ''}</span></div>`;
     $('fpList').innerHTML = (installed.length ? `<div class="lbl">Your fonts</div>` + installed.map((f) => row(f, true)).join('') : '')
       + `<div class="lbl">Built in</div>` + BUILTIN.map((f) => row(f)).join('');
-    const r = $('fontBtn').getBoundingClientRect();
-    p.style.left = r.left + 'px'; p.style.top = r.bottom + 10 + 'px';
+    const r = $('fontBtn').getBoundingClientRect(), s = side.getBoundingClientRect();
     p.classList.remove('hidden');
+    // the picker shrinks with the sidebar (CSS zoom), so its own left/top count in zoomed pixels
+    const z = parseFloat(getComputedStyle(p).zoom) || 1;
+    const h = p.getBoundingClientRect().height;
+    p.style.left = (s.right + 12) / z + 'px';
+    p.style.top = Math.max(12, Math.min(innerHeight - h - 12, r.top - 8)) / z + 'px';
     refreshBar();
   }
   function hidePicker() { $('fontPick').classList.add('hidden'); refreshBar(); }

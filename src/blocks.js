@@ -17,22 +17,26 @@ export const Highlight = Mark.create({
     return { toggleHighlight: () => ({ commands }) => commands.toggleMark(this.name) };
   },
   addKeyboardShortcuts() {
-    return { 'Mod-Shift-h': () => this.editor.commands.toggleHighlight() };
+    return { 'Mod-h': () => this.editor.commands.toggleHighlight(), 'Mod-Shift-h': () => this.editor.commands.toggleHighlight() };
   },
 });
 
-/* ---------- fold: a block with a title that opens and shuts ---------- */
+/* ---------- block (/block): one block for text or code that folds, and that you can pick up and move ---------- */
 // Saved as <details open><summary>Title</summary> … </details>, which any Markdown viewer understands.
+// A code block adds data-code; its body is one fenced code block.
+const EASE = 'cubic-bezier(.2,.9,.2,1)';
 export const Fold = Node.create({
   name: 'fold',
   group: 'block',
   content: 'block+',
   defining: true,
   isolating: true,
+  draggable: true,
 
   addAttributes() {
     return {
       open: { default: true, parseHTML: (el) => el.hasAttribute('open'), renderHTML: (a) => (a.open ? { open: '' } : {}) },
+      code: { default: false, parseHTML: (el) => el.hasAttribute('data-code'), renderHTML: (a) => (a.code ? { 'data-code': '1' } : {}) },
       title: { default: '', parseHTML: (el) => el.querySelector(':scope > summary')?.textContent || '', renderHTML: () => ({}) },
     };
   },
@@ -54,7 +58,7 @@ export const Fold = Node.create({
     return {
       markdown: {
         serialize(state, node) {
-          state.write(`<details${node.attrs.open ? ' open' : ''}>\n<summary>${escHtml(node.attrs.title)}</summary>`);
+          state.write(`<details${node.attrs.open ? ' open' : ''}${node.attrs.code ? ' data-code="1"' : ''}>\n<summary>${escHtml(node.attrs.title)}</summary>`);
           state.closeBlock(node);
           state.renderContent(node);
           state.write('</details>');
@@ -66,39 +70,93 @@ export const Fold = Node.create({
   },
   addNodeView() {
     return ({ node, getPos, editor }) => {
-      let cur = node;
-      const dom = document.createElement('div'); dom.className = 'fold';
-      const head = document.createElement('div'); head.className = 'fold-head'; head.contentEditable = 'false';
-      const arrow = document.createElement('button'); arrow.className = 'fold-arrow'; arrow.textContent = '▸'; arrow.title = 'Open / close';
-      const input = document.createElement('input'); input.className = 'fold-title'; input.placeholder = 'Block title'; input.spellcheck = false;
-      head.append(arrow, input);
-      const body = document.createElement('div'); body.className = 'fold-body';
+      let cur = node, shown = !!node.attrs.open, anim = null;
+      const el = (tag, cls, props = {}) => Object.assign(document.createElement(tag), { className: cls, ...props });
+      const dom = el('div', 'fold');
+      const head = el('div', 'fold-head', { contentEditable: 'false' });
+      const grip = el('span', 'fold-grip', { title: 'Drag to move the block', draggable: true });
+      grip.innerHTML = '<i></i><i></i><i></i><i></i><i></i><i></i>';
+      const arrow = el('button', 'fold-arrow', { textContent: '▸', title: 'Open / close' });
+      const input = el('input', 'fold-title', { placeholder: 'Block title', spellcheck: false });
+      const kind = el('button', 'fold-kind', { textContent: '</>', title: 'Switch between text and code' });
+      head.append(grip, arrow, input, kind);
+      const body = el('div', 'fold-body');
       dom.append(head, body);
 
+      const pos = () => { const p = getPos(); return typeof p === 'number' ? p : null; };
       const set = (patch) => {
-        const p = getPos();
-        if (typeof p === 'number') editor.view.dispatch(editor.view.state.tr.setNodeMarkup(p, undefined, { ...cur.attrs, ...patch }));
+        const p = pos();
+        if (p !== null) editor.view.dispatch(editor.view.state.tr.setNodeMarkup(p, undefined, { ...cur.attrs, ...patch }));
       };
+
+      // open / close glides instead of jumping
+      function slide(open) {
+        anim?.cancel();
+        body.style.display = 'block';
+        const full = body.scrollHeight;
+        const from = open ? 0 : body.offsetHeight, to = open ? full : 0;
+        body.style.overflow = 'hidden';
+        const duration = Math.min(420, 220 + full * 0.25);
+        // padding goes too, so nothing is left to snap shut at the end
+        const cs = getComputedStyle(body), pt = cs.paddingTop, pb = cs.paddingBottom;
+        const shut = { height: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0 };
+        const full_ = { height: (open ? full : from) + 'px', paddingTop: pt, paddingBottom: pb, opacity: 1 };
+        const a = body.animate(open ? [shut, full_] : [full_, shut], { duration, easing: EASE });
+        anim = a;
+        // tidy up when it ends (with a timer too, in case the window was hidden and the animation never ran)
+        const done = () => { if (anim !== a) return; anim = null; a.cancel(); body.style.overflow = ''; body.style.display = ''; };
+        a.onfinish = done; setTimeout(done, duration + 60);
+      }
+
+      // text ⇄ code: the whole body turns into one code block, or the code lines back into lines of text
+      function toggleKind() {
+        const p = pos(); if (p === null) return;
+        const { state } = editor.view;
+        const { schema } = state;
+        const n = state.doc.nodeAt(p);
+        let content;
+        if (!n.attrs.code) {
+          const text = n.textBetween(0, n.content.size, '\n', '\n');
+          content = schema.nodes.codeBlock.create(null, text ? schema.text(text) : null);
+        } else {
+          const only = n.childCount === 1 && n.firstChild.type.name === 'codeBlock' ? n.firstChild.textContent : null;
+          if (only === null) content = n.content;
+          else content = only.split('\n').map((line) => schema.nodes.paragraph.create(null, line ? schema.text(line) : null));
+        }
+        let tr = state.tr.setNodeMarkup(p, undefined, { ...n.attrs, code: !n.attrs.code, open: true });
+        tr = tr.replaceWith(p + 1, p + 1 + n.content.size, content);
+        editor.view.dispatch(tr);
+        editor.chain().focus().setTextSelection(p + 2).run();
+      }
+
       const paint = () => {
-        dom.classList.toggle('open', !!cur.attrs.open);
+        const open = !!cur.attrs.open;
+        if (open !== shown) { shown = open; slide(open); }
+        dom.classList.toggle('open', open);
+        dom.classList.toggle('code', !!cur.attrs.code);
+        kind.classList.toggle('on', !!cur.attrs.code);
         if (document.activeElement !== input) input.value = cur.attrs.title || '';
       };
       arrow.addEventListener('mousedown', (e) => { e.preventDefault(); set({ open: !cur.attrs.open }); });
-      head.addEventListener('dblclick', (e) => { if (e.target !== input) set({ open: !cur.attrs.open }); });
+      kind.addEventListener('mousedown', (e) => { e.preventDefault(); toggleKind(); });
+      head.addEventListener('dblclick', (e) => { if (e.target === head) set({ open: !cur.attrs.open }); });
+      // grab the grip: the block becomes the selection, and the editor's own drag & drop moves it
+      grip.addEventListener('mousedown', () => { const p = pos(); if (p !== null) editor.commands.setNodeSelection(p); });
       input.addEventListener('input', () => set({ title: input.value }));
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === 'ArrowDown') {
           e.preventDefault();
           if (!cur.attrs.open) set({ open: true });
-          const p = getPos();
-          if (typeof p === 'number') editor.chain().focus().setTextSelection(p + 2).run();
+          const p = pos();
+          if (p !== null) editor.chain().focus().setTextSelection(p + 2).run();
         }
       });
       paint();
       return {
         dom, contentDOM: body,
         update(n) { if (n.type !== node.type) return false; cur = n; paint(); return true; },
-        stopEvent: (e) => head.contains(e.target),
+        // drag and drop must reach the editor (that is how the block moves); clicks in the header stay ours
+        stopEvent: (e) => (/^drag|^drop/.test(e.type) ? false : head.contains(e.target)),
         ignoreMutation: (m) => m.type !== 'selection' && !body.contains(m.target),
       };
     };
@@ -205,20 +263,18 @@ export function openTablePicker(editor, at) {
   el.id = 'tablePick'; el.className = 'table-pick glass';
   const MAX = 8;
   el.innerHTML = `
-    <div class="tp-title">New table</div>
+    <div class="tp-title">New table <span id="tpSize"></span></div>
     <div class="tp-grid">${Array.from({ length: MAX * MAX }, (_, i) => `<i data-c="${(i % MAX) + 1}" data-r="${Math.floor(i / MAX) + 1}"></i>`).join('')}</div>
-    <div class="tp-row"><span>Columns</span><span class="tp-step"><button data-d="c-">−</button><b id="tpC"></b><button data-d="c+">+</button></span></div>
-    <div class="tp-row"><span>Rows</span><span class="tp-step"><button data-d="r-">−</button><b id="tpR"></b><button data-d="r+">+</button></span></div>
     <div class="tp-row"><span>Header row</span><button class="toggle on" id="tpH" role="switch"><i></i></button></div>
     <div class="tp-foot"><button class="tp-cancel">Cancel</button><button class="tp-make">Create</button></div>`;
   document.body.append(el);
   const paint = () => {
-    el.querySelector('#tpC').textContent = cols; el.querySelector('#tpR').textContent = rows;
+    el.querySelector('#tpSize').textContent = `${cols} × ${rows}`;
     el.querySelectorAll('.tp-grid i').forEach((c) => c.classList.toggle('on', +c.dataset.c <= cols && +c.dataset.r <= rows));
     el.querySelector('#tpH').classList.toggle('on', header);
   };
   paint();
-  const x = Math.min(at.left, innerWidth - 250), y = at.bottom + 220 + 10 > innerHeight ? at.top - 230 : at.bottom + 10;
+  const x = Math.min(at.left, innerWidth - 250), y = at.bottom + 330 > innerHeight ? at.top - 330 : at.bottom + 10;
   el.style.left = Math.max(12, x) + 'px'; el.style.top = Math.max(12, y) + 'px';
 
   const close = () => { el.remove(); removeEventListener('keydown', key, true); removeEventListener('mousedown', outside, true); };
@@ -227,9 +283,9 @@ export function openTablePicker(editor, at) {
     const k = e.key;
     if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); editor.commands.focus(); }
     else if (k === 'Enter') { e.preventDefault(); e.stopPropagation(); make(); }
-    else if (k === 'ArrowRight') { e.preventDefault(); cols = Math.min(12, cols + 1); paint(); }
+    else if (k === 'ArrowRight') { e.preventDefault(); cols = Math.min(MAX, cols + 1); paint(); }
     else if (k === 'ArrowLeft') { e.preventDefault(); cols = Math.max(1, cols - 1); paint(); }
-    else if (k === 'ArrowDown') { e.preventDefault(); rows = Math.min(30, rows + 1); paint(); }
+    else if (k === 'ArrowDown') { e.preventDefault(); rows = Math.min(MAX, rows + 1); paint(); }
     else if (k === 'ArrowUp') { e.preventDefault(); rows = Math.max(1, rows - 1); paint(); }
     else return;
   };
@@ -243,9 +299,6 @@ export function openTablePicker(editor, at) {
   el.querySelector('.tp-grid').addEventListener('mouseover', (e) => { const c = e.target.dataset; if (armed && c?.c) { cols = +c.c; rows = +c.r; paint(); } });
   el.querySelector('.tp-grid').addEventListener('click', make);
   el.addEventListener('click', (e) => {
-    const d = e.target.closest('[data-d]')?.dataset.d;
-    if (d === 'c+') cols = Math.min(12, cols + 1); if (d === 'c-') cols = Math.max(1, cols - 1);
-    if (d === 'r+') rows = Math.min(30, rows + 1); if (d === 'r-') rows = Math.max(1, rows - 1);
     if (e.target.closest('#tpH')) header = !header;
     if (e.target.closest('.tp-make')) return make();
     if (e.target.closest('.tp-cancel')) { close(); return editor.commands.focus(); }

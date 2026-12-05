@@ -60,7 +60,7 @@ html,body{height:100%;background:#000;color:var(--text);font-family:Inter,system
 .page{max-width:700px;margin:0 auto;padding:120px 28px 40vh;user-select:text}
 .title{width:100%;background:none;border:0;outline:none;color:#fff;font:700 44px Inter;font-family:inherit;letter-spacing:-1px;margin-bottom:24px}
 .title::placeholder{color:rgba(255,255,255,.2)}
-.ProseMirror{outline:none;font-size:16.5px;line-height:1.75;color:#fff;min-height:50vh}
+.ProseMirror{outline:none;font-size:16.5px;line-height:1.75;color:#fff;min-height:50vh;tab-size:4}
 .ProseMirror p{margin-bottom:14px}
 .ProseMirror h1{font-size:34px;font-weight:700;letter-spacing:-.8px;margin:40px 0 14px;line-height:1.25}
 .ProseMirror h2{font-size:27px;font-weight:600;letter-spacing:-.5px;margin:34px 0 12px;line-height:1.3}
@@ -367,3 +367,40 @@ body.note-dragging,body.note-dragging *{cursor:grabbing!important;user-select:no
 @media print{
   .img-tools,.fold-arrow{display:none!important}  .fold{border-color:rgba(255,255,255,.12)}
 }
+
+/* indented lines (Tab at the start of a line) */
+.ProseMirror p[data-indent="1"]{margin-left:2em}.ProseMirror p[data-indent="2"]{margin-left:4em}.ProseMirror p[data-indent="3"]{margin-left:6em}.ProseMirror p[data-indent="4"]{margin-left:8em}
+.ProseMirror p[data-indent="5"]{margin-left:10em}.ProseMirror p[data-indent="6"]{margin-left:12em}.ProseMirror p[data-indent="7"]{margin-left:14em}.ProseMirror p[data-indent="8"]{margin-left:16em}
+
+/* 0.5: font picker lives in the sidebar */
+.font-item .aa{flex:none;width:16px;text-align:center;font:600 12.5px Georgia,serif;color:rgba(255,255,255,.55)}
+.font-item #fontName{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.font-item .chev{font-style:normal;color:rgba(255,255,255,.3);transition:transform .2s}
+.font-item.on{background:rgba(255,255,255,.1);color:#fff}
+.font-item.on .chev{transform:translateX(2px);color:#fff}
+/* 0.5: sidebar + Universe buttons shrink as you zoom in (see setZoom) */
+.side,.grip,.font-pick,.uni-ui{zoom:var(--ui-zoom,1)}
+/* 0.5: Universe buttons are quiet icons (pen = back to writing, globe = center) */
+.uni-ui{padding:4px;gap:2px;opacity:.45;transition:opacity .3s;background:rgba(255,255,255,.025)}
+.uni-ui:hover{opacity:1}
+.uni-ui button{padding:7px 9px;display:flex;align-items:center;justify-content:center}
+.uni-ui svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+
+/* 0.5: the universal block — grip to move it, </> to switch text ⇄ code */
+.fold-head{padding-left:4px}
+.fold-grip{flex:none;display:grid;grid-template-columns:repeat(2,3px);gap:3px;padding:6px 4px;border-radius:6px;cursor:grab;opacity:0;transition:opacity .2s,background .2s}
+.fold-grip i{width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.55)}
+.fold:hover .fold-grip{opacity:1}
+.fold-grip:hover{background:rgba(255,255,255,.07)}
+.fold-grip:active{cursor:grabbing}
+.fold-kind{flex:none;border:0;background:none;color:rgba(255,255,255,.28);font:600 11px 'Cascadia Code',Consolas,monospace;padding:5px 8px;border-radius:7px;cursor:pointer;opacity:0;transition:opacity .2s,color .2s,background .2s}
+.fold:hover .fold-kind,.fold-kind.on{opacity:1}
+.fold-kind:hover{color:#fff;background:rgba(255,255,255,.07)}
+.fold-kind.on{color:#cbbdff;background:rgba(124,98,236,.18)}
+.fold.code .fold-body pre{margin:0 0 4px;background:rgba(0,0,0,.35);border-color:rgba(255,255,255,.06)}
+.fold.ProseMirror-selectednode{border-color:rgba(255,255,255,.35);box-shadow:0 0 0 1px rgba(255,255,255,.12),0 0 24px rgba(255,255,255,.06)}
+.fold-body{padding-left:52px}
+@media print{.fold-grip,.fold-kind{display:none!important}}
+.tp-title #tpSize{margin-left:6px;font-weight:500;color:rgba(255,255,255,.45);font-variant-numeric:tabular-nums}
+/* the sidebar's height limit is counted on screen, not in its own (zoomed) units */
+.side{max-height:calc(80vh / var(--ui-zoom,1))}

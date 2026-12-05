@@ -17,6 +17,8 @@ import { isolateLine } from './lines.js';
 import { createImageExtension, insertImageFiles, handleImagePaste, handleImageCopy, handleImageDrop, localizeImages } from './image.js';
 import { Highlight, Fold, insertFold, tableExtensions, TableInk, openTablePicker } from './blocks.js';
 import { createSlash, heading } from './slash.js';
+import { IndentParagraph, WordKeys, WordBackspace } from './keys.js';
+import { ClickToWrite } from './clicks.js';
 import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 
@@ -79,12 +81,12 @@ const Shortcuts = Extension.create({
 const editor = new Editor({
   element: $('editor'),
   extensions: [
-    StarterKit,
+    StarterKit.configure({ paragraph: false }), IndentParagraph,
     Placeholder.configure({ placeholder: 'Start writing…' }),
     Markdown.configure({ html: true, linkify: false, breaks: false }),
     TextStyle, FontFamily, createImageExtension(api, { flash: (m) => flash(m) }),
     Highlight, Fold, ...tableExtensions, TableInk,
-    WikiLinks, Shortcuts,
+    WikiLinks, Shortcuts, WordKeys, WordBackspace, ClickToWrite,
   ],
   editorProps: {
     handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e),
@@ -104,9 +106,9 @@ const editor = new Editor({
   },
   onUpdate: () => {
     if (!loading) { scheduleSave(); linkClosed(); localizeImages(editor, api); }
-    checkLinkPop(); slash?.check(); fonts?.updateLabel();
+    checkLinkPop(); slash?.check(); fonts?.updateLabel(); relayoutInk();
   },
-  onSelectionUpdate: () => { checkLinkPop(); slash?.check(); fonts?.stick(); fonts?.updateLabel(); },
+  onSelectionUpdate: () => { checkLinkPop(); slash?.check(); fonts?.stick(); fonts?.updateLabel(); if (!loading) rememberSpot(); },
 });
 
 /* ---------- / commands ---------- */
@@ -114,12 +116,11 @@ var slash = createSlash({
   editor, el: $('slashPop'),
   commands: [
     { key: 'table', label: 'Table', hint: 'hand-drawn', run: (ed, at) => openTablePicker(ed, at) },
-    { key: 'block', label: 'Block', hint: 'opens & folds', run: (ed) => insertFold(ed) },
+    { key: 'block', label: 'Block', hint: 'text or code, folds', run: (ed) => insertFold(ed) },
     { key: 'h1', label: 'Heading 1', hint: 'Ctrl Shift 1', run: heading(1) },
     { key: 'h2', label: 'Heading 2', hint: 'Ctrl Shift 2', run: heading(2) },
     { key: 'h3', label: 'Heading 3', hint: 'Ctrl Shift 3', run: heading(3) },
-    { key: 'highlight', label: 'Highlight', hint: 'Ctrl Shift H', run: (ed) => ed.chain().focus().toggleHighlight().run() },
-    { key: 'code', label: 'Code', hint: 'monospace block', run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
+    { key: 'highlight', label: 'Highlight', hint: 'Ctrl H', run: (ed) => ed.chain().focus().toggleHighlight().run() },
     { key: 'divider', label: 'Divider', hint: 'a thin line', run: (ed) => ed.chain().focus().setHorizontalRule().run() },
   ],
 });
@@ -135,7 +136,19 @@ var fonts = createFonts({
 });
 
 /* ---------- drawing (Ctrl+D) ---------- */
-const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m) });
+// every top-level line/picture/table with where it starts on the page, so drawings can stay pinned to it
+function blockTops() {
+  const sr = $('scroll').getBoundingClientRect(), st = $('scroll').scrollTop, out = [];
+  editor.state.doc.forEach((node, offset) => {
+    const dom = editor.view.nodeDOM(offset);
+    if (dom?.getBoundingClientRect) out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: dom.getBoundingClientRect().top - sr.top + st });
+  });
+  return out;
+}
+const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m), blocks: blockTops,
+  ready: () => [...editor.view.dom.querySelectorAll('img')].every((i) => i.complete) });
+let inkRaf = 0;
+const relayoutInk = () => { if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; draw.relayout(); }); };
 
 /* ---------- saving ---------- */
 function scheduleSave() {
@@ -157,6 +170,35 @@ function flash(msg) {
   const s = $('status'); s.textContent = msg; s.style.opacity = 1;
   clearTimeout(flashT); flashT = setTimeout(() => (s.style.opacity = 0), 1200);
 }
+
+/* ---------- your spot in every note (scroll + cursor), so you land where you left ---------- */
+const spots = () => (settings.spots ||= {});
+let spotT = null, restoring = false;
+function spotNow() {
+  clearTimeout(spotT); spotT = null;
+  if (!current || restoring) return;
+  const { anchor, head } = editor.state.selection;
+  spots()[current] = { top: Math.round($('scroll').scrollTop), a: anchor, h: head };
+  api.setSettings(settings);
+}
+function rememberSpot() { if (!restoring && current) { clearTimeout(spotT); spotT = setTimeout(spotNow, 700); } }
+function restoreSpot(n) {
+  const sp = spots()[n.name];
+  if (!sp) { $('scroll').scrollTop = 0; if (!n.text) $('title').focus(); else editor.commands.focus('start'); return; }
+  restoring = true;
+  const max = editor.state.doc.content.size;
+  const a = Math.min(Math.max(1, sp.a | 0), max), h = Math.min(Math.max(1, sp.h | 0), max);
+  try { editor.chain().setTextSelection({ from: a, to: h }).run(); } catch {}
+  editor.view.focus();
+  // pictures load a moment later and change the height, so set the scroll again once they have
+  const put = () => { $('scroll').scrollTop = sp.top || 0; };
+  put(); requestAnimationFrame(put); setTimeout(put, 120);
+  const imgs = [...editor.view.dom.querySelectorAll('img')].filter((i) => !i.complete);
+  Promise.all(imgs.map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, 1500); })))
+    .then(() => { if (current === n.name) put(); restoring = false; });
+  if (!imgs.length) setTimeout(() => { restoring = false; }, 150);
+}
+$('scroll').addEventListener('scroll', rememberSpot, { passive: true });
 
 /* ---------- notes ---------- */
 async function refresh() {
@@ -335,6 +377,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.started) { 
 
 async function openNote(name) {
   if (saveTimer) await save();
+  if (spotT) spotNow();
   let n = notes.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!n) { name = await api.create(name); await refresh(); n = notes.find((x) => x.name === name); }
   current = n.name;
@@ -348,8 +391,8 @@ async function openNote(name) {
   settings.last = current; api.setSettings(settings);
   renderList();
   closeUniverse();
-  $('scroll').scrollTop = 0;
-  if (!n.text) $('title').focus(); else editor.commands.focus('start');
+  draw.relayout();
+  restoreSpot(n);
 }
 
 async function newNote() {
@@ -382,6 +425,7 @@ async function renameCurrent() {
   api.setSettings(settings);
   if (settings.sizes?.[old]) { settings.sizes[name] = settings.sizes[old]; delete settings.sizes[old]; api.setSettings(settings); }
   if (settings.order) { settings.order = settings.order.map((n) => (n === old ? name : n)); api.setSettings(settings); }
+  if (settings.spots?.[old]) { settings.spots[name] = settings.spots[old]; delete settings.spots[old]; api.setSettings(settings); }
   if (settings.writeFont?.[old]) { settings.writeFont[name] = settings.writeFont[old]; delete settings.writeFont[old]; api.setSettings(settings); }
   loading = true; editor.commands.setContent(await api.read(current)); loading = false;
   $('title').value = name;
@@ -542,7 +586,7 @@ const side = $('side');
 const openSide = () => side.classList.add('open');
 $('edge').addEventListener('mouseenter', openSide);
 $('grip').addEventListener('mouseenter', openSide);
-side.addEventListener('mouseleave', () => { if (document.activeElement !== $('search') && !drag?.started) side.classList.remove('open'); });
+side.addEventListener('mouseleave', () => { if (document.activeElement !== $('search') && !drag?.started && !side.classList.contains('keep')) side.classList.remove('open'); });
 $('search').addEventListener('input', renderList);
 $('search').addEventListener('blur', () => { if (!side.matches(':hover')) side.classList.remove('open'); });
 $('notes').addEventListener('click', (e) => {
@@ -563,6 +607,7 @@ $('notes').addEventListener('contextmenu', (e) => {
       await api.trash(name);
       for (const [c, p] of Object.entries(parents())) if (p === name || c === name) delete parents()[c];
       if (settings.order) settings.order = settings.order.filter((n) => n !== name);
+      if (settings.spots) delete settings.spots[name];
       api.setSettings(settings);
       await refresh();
       if (name === current) { current = null; notes.length ? openNote(notes[0].name) : newNote(); }
@@ -598,12 +643,14 @@ async function openUniverse() {
   uni.setData(notes, settings.sizes || {}, parents());
   uni.start();
   $('uni').classList.add('on');
-  // show the hint briefly, then fade it out
+  // the hint shows for 3 seconds on the first visit after the app starts, not every time
   const tip = document.querySelector('.uni-tip');
+  if (tipShown) { tip.classList.add('gone'); return; }
+  tipShown = true;
   tip.classList.remove('gone'); clearTimeout(tipT);
   tipT = setTimeout(() => tip.classList.add('gone'), 3000);
 }
-let tipT;
+let tipT, tipShown = false;
 function closeUniverse() { $('uni').classList.remove('on'); uni.stop(); }
 $('openUni').addEventListener('click', openUniverse);
 $('backBtn').addEventListener('click', closeUniverse);
@@ -617,7 +664,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') ? closeUniverse() : openUniverse(); }
   if (e.key === 'Escape' && $('uni').classList.contains('on')) closeUniverse();
 });
-addEventListener('beforeunload', () => { if (saveTimer) save(); draw.flush(); });
+addEventListener('beforeunload', () => { if (saveTimer) save(); if (spotT) spotNow(); draw.flush(); });
 
 /* ---------- start ---------- */
 async function start() {
@@ -631,7 +678,7 @@ async function start() {
   await refresh();
   if (!notes.length) {
     await api.create('Welcome');
-    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
+    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic, Ctrl+H → highlight\n- Tab / Shift+Tab → indent, sub-points\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
     await refresh();
   }
   const last = notes.find((n) => n.name === settings.last);
@@ -699,6 +746,9 @@ function setZoom(z, quiet) {
   z = Math.round(Math.min(ZMAX, Math.max(ZMIN, z)) * 10) / 10;
   prefs.zoom = z; savePrefs();
   if (api.setZoom) api.setZoom(z); else document.body.style.zoom = z; // browser preview fallback
+  // the sidebar and the Universe buttons go the other way: smaller as the text zooms in, bigger as it zooms out
+  // (on screen they end up at z^-0.6 of their normal size: 66% at 200% zoom, 124% at 70%)
+  document.documentElement.style.setProperty('--ui-zoom', (Math.pow(z, -0.6) / z).toFixed(3));
   if (!quiet) flash('Zoom ' + Math.round(z * 100) + '%');
 }
 setZoom(prefs.zoom || 1, true);
@@ -746,8 +796,7 @@ async function exportPdf() {
     if (z !== 1) api.setZoom(1);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const page = document.querySelector('.page');
-    const ink = document.getElementById('ink');
-    const inkBottom = ink ? Math.max(0, ...[...ink.querySelectorAll('path')].map((p) => p.getBBox().y + p.getBBox().height)) : 0;
+    const inkBottom = draw.bottom();
     const height = Math.ceil(Math.max(page.offsetHeight - innerHeight * 0.4 + 80, inkBottom + 60)); // drop the empty writing space at the bottom
     document.documentElement.style.setProperty('--pdf-h', height + 'px'); // clip so nothing spills onto a 2nd page
     editor.commands.blur(); window.getSelection()?.removeAllRanges(); // no caret in the PDF
