@@ -26,12 +26,20 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 // star colours: blue-white, warm white, pale violet, pale cyan
 const TINTS = [[205, 222, 255], [255, 236, 214], [214, 198, 255], [196, 232, 255]];
 
+// note-star images (black background, drawn with 'lighter' so black = transparent)
+const load = (f) => Object.assign(new Image(), { src: new URL(`./stars/${f}.png`, import.meta.url).href });
+const STARS = {
+  big: [load('big-0'), load('big-1')],
+  medium: [load('medium-0'), load('medium-1'), load('medium-2'), load('medium-3')],
+  small: load('small'),
+};
+
 export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
   const g = sky.getContext('2d');
   let N = [], links = [], manual = {};
   const pos = new Map(); // keep star positions between refreshes
   let cam = { x: 0, y: 0, z: 1 }, t = 0, hover = -1, drag = null, mouse = { x: 0, y: 0 }, running = false;
-  let bg = null, sprites = new Map(), twinklers = [];
+  let bg = null, twinklers = [];
 
   const W = () => innerWidth, H = () => innerHeight;
   const deg = (i) => N[i].deg;
@@ -92,7 +100,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
     const d = devicePixelRatio;
     sky.width = W() * d; sky.height = H() * d; sky.style.width = W() + 'px'; sky.style.height = H() + 'px';
     g.setTransform(d, 0, 0, d, 0, 0);
-    bg = null; sprites.clear();
+    bg = null;
   }
   resize(); addEventListener('resize', resize);
 
@@ -104,94 +112,18 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
     for (let x = ox; x < w; x += w) for (let y = oy; y < h; y += h) g.drawImage(c, x, y, w, h);
   }
 
-  /* ---------- note stars: layered glow, grain, a coloured shell and light spikes ---------- */
-  // A star, drawn once per size and tint and reused. Built in layers of grey like a real giant star:
-  // faint outer halo → a textured shell of gas, brighter towards its rim (that's what makes it look
-  // round, not flat) and lit from one side → a darker gap → the inner glow → the white-hot core.
-  // Colour is only a whisper of violet/rose in the shell; the rest is tones of grey and white.
-  const CORE = { small: 2.1, medium: 3.6, big: 5.8 };
-  const SHELL = { small: 0, medium: 15, big: 30 };
-  const FOG = { small: 13, medium: 30, big: 58 };
-  function sprite(size, tint) {
-    const key = size + tint;
-    if (sprites.has(key)) return sprites.get(key);
-    const d = devicePixelRatio, m = R[size] / R.small;
-    const core = CORE[size], shell = SHELL[size], fog = FOG[size];
-    const spike = core * (size === 'big' ? 9 : size === 'medium' ? 6.5 : 4.2);
-    const S = Math.ceil(Math.max(fog * 1.3, spike) + 2);
-    const c = document.createElement('canvas'); c.width = c.height = S * 2 * d;
-    const x = c.getContext('2d'); x.scale(d, d); x.translate(S, S);
-    x.globalCompositeOperation = 'lighter';
-    const [cr, cg, cb] = TINTS[tint];
-    const grey = (k) => [Math.round(205 + (cr - 205) * k), Math.round(208 + (cg - 208) * k), Math.round(218 + (cb - 218) * k)];
-    const [hr, hg, hb] = grey(0.22); // halo: grey with a breath of the star's own colour
-    const rnd = rng(hash(key));
-    const disc = (cx, cy, rad, stops) => {
-      const gr = x.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      stops.forEach(([o, col]) => gr.addColorStop(o, col));
-      x.fillStyle = gr; x.beginPath(); x.arc(cx, cy, rad, 0, 7); x.fill();
-    };
-
-    // 1. outer halo
-    const ha = 0.07 + m * 0.025;
-    disc(0, 0, fog * 1.25, [[0, `rgba(${hr},${hg},${hb},${ha})`], [0.3, `rgba(${hr},${hg},${hb},${ha * 0.45})`], [0.7, `rgba(${hr},${hg},${hb},${ha * 0.1})`], [1, 'rgba(0,0,0,0)']]);
-
-    if (shell) {
-      // 2. the shell: brighter towards the rim, transparent in the middle (limb brightening)
-      const gr = x.createRadialGradient(0, 0, shell * 0.35, 0, 0, shell * 1.12);
-      const sa = size === 'big' ? 0.16 : 0.11;
-      gr.addColorStop(0, 'rgba(0,0,0,0)');
-      gr.addColorStop(0.55, `rgba(150,150,165,${sa * 0.35})`);
-      gr.addColorStop(0.82, `rgba(205,205,220,${sa})`);
-      gr.addColorStop(0.92, `rgba(175,160,215,${sa * 0.55})`); // violet towards the edge
-      gr.addColorStop(1, 'rgba(0,0,0,0)');
-      x.fillStyle = gr; x.beginPath(); x.arc(0, 0, shell * 1.12, 0, 7); x.fill();
-      // texture: soft clumps of gas, gathered near the rim, in greys with a few violet/rose ones
-      const clumps = size === 'big' ? 340 : 150;
-      for (let k = 0; k < clumps; k++) {
-        const th = rnd() * 6.283, rr = shell * (1.02 - 0.5 * Math.pow(rnd(), 1.8));
-        const px = Math.cos(th) * rr, py = Math.sin(th) * rr, rad = 0.8 + rnd() * (size === 'big' ? 3.6 : 2.4);
-        const v = 150 + Math.round(rnd() * 90), pick = rnd();
-        const col = pick < 0.12 ? '190,160,235' : pick < 0.2 ? '230,160,190' : `${v},${v},${v + 8}`;
-        const al = 0.04 + rnd() * 0.11;
-        disc(px, py, rad, [[0, `rgba(${col},${al})`], [1, 'rgba(0,0,0,0)']]);
-      }
-      // 3. volume: light from the upper left, the lower right falls into shadow
-      disc(-shell * 0.3, -shell * 0.34, shell * 1.05, [[0, 'rgba(255,255,255,0.12)'], [1, 'rgba(255,255,255,0)']]);
-      x.globalCompositeOperation = 'destination-out';
-      disc(shell * 0.42, shell * 0.46, shell * 0.95, [[0, 'rgba(0,0,0,0.5)'], [1, 'rgba(0,0,0,0)']]);
-      // 4. the darker gap between the shell and the star itself
-      disc(0, 0, shell * 0.48, [[0, 'rgba(0,0,0,0)'], [0.55, 'rgba(0,0,0,0.25)'], [1, 'rgba(0,0,0,0)']]);
-      x.globalCompositeOperation = 'lighter';
+  /* ---------- note stars: telescope-style sprites (generated images, drawn additively) ---------- */
+  // big = a star inside a supernova-like ring of gas, medium = a star with a soft coloured halo,
+  // small = one of 36 tiny coloured points (one atlas, 9 x 4 cells). Each note keeps its own variant.
+  // S = half the drawn size at zoom 1, in CSS px.
+  const S = { small: 19, medium: 36, big: 82 };
+  function sprite(size, v) {
+    if (size === 'small') {
+      const k = v % 36, cell = STARS.small.naturalWidth / 9;
+      return { img: STARS.small, sx: (k % 9) * cell, sy: Math.floor(k / 9) * cell, sw: cell, sh: cell, S: S.small };
     }
-
-    // fine grain over everything so the glow isn't plastic-smooth
-    const specks = size === 'big' ? 160 : size === 'medium' ? 80 : 26;
-    for (let k = 0; k < specks; k++) {
-      const rr = Math.pow(rnd(), 0.75) * fog, th = rnd() * 6.283, v = 190 + Math.round(rnd() * 60);
-      x.fillStyle = `rgba(${v},${v},${v + 10},${(0.03 + rnd() * 0.08) * (1 - rr / fog)})`;
-      x.fillRect(Math.cos(th) * rr, Math.sin(th) * rr, 0.7, 0.7);
-    }
-
-    // 5. light spikes, thin and grey-white; the big ones also get a faint diagonal pair
-    const ray = (ang, len, al, wdt) => {
-      x.save(); x.rotate(ang);
-      const lg = x.createLinearGradient(-len, 0, len, 0);
-      lg.addColorStop(0, 'rgba(235,238,245,0)'); lg.addColorStop(0.5, `rgba(240,242,250,${al})`); lg.addColorStop(1, 'rgba(235,238,245,0)');
-      x.fillStyle = lg; x.fillRect(-len, -wdt / 2, len * 2, wdt); x.restore();
-    };
-    const sa = size === 'small' ? 0.38 : 0.55;
-    ray(0, spike, sa, size === 'big' ? 1.2 : 0.85); ray(Math.PI / 2, spike, sa, size === 'big' ? 1.2 : 0.85);
-    if (size === 'big') { ray(Math.PI / 4, spike * 0.4, 0.16, 0.6); ray(-Math.PI / 4, spike * 0.4, 0.16, 0.6); }
-
-    // 6. inner glow (grey, slightly lit from the upper left) and the white-hot core
-    const [ir, ig, ib] = grey(0.12);
-    disc(-core * 0.15, -core * 0.18, core * 3.4, [[0, 'rgba(255,255,255,.75)'], [0.28, `rgba(${ir},${ig},${ib},.38)`], [0.65, `rgba(${ir},${ig},${ib},.08)`], [1, 'rgba(0,0,0,0)']]);
-    disc(0, 0, core * 1.25, [[0, '#fff'], [0.55, 'rgba(255,255,255,.92)'], [1, 'rgba(255,255,255,0)']]);
-
-    const out = { c, S };
-    sprites.set(key, out);
-    return out;
+    const img = STARS[size][v % STARS[size].length];
+    return { img, sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight, S: S[size] };
   }
 
   function setData(notes, manualSizes, parentMap = {}) {
@@ -199,7 +131,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
     const idx = new Map(notes.map((n, i) => [n.name.toLowerCase(), i]));
     N = notes.map((n) => {
       const p = pos.get(n.name) || { x: (Math.random() - 0.5) * 500, y: (Math.random() - 0.5) * 500 };
-      return { n: n.name, x: p.x, y: p.y, vx: 0, vy: 0, ph: Math.random() * 6.28, deg: 0, tint: hash(n.name) % TINTS.length };
+      return { n: n.name, x: p.x, y: p.y, vx: 0, vy: 0, ph: Math.random() * 6.28, deg: 0, v: hash(n.name) };
     });
     const seen = new Set(); links = [];
     const add = (a, b) => {
@@ -276,14 +208,16 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
     });
     // stars
     // zoomed far out, small stars shrink to specks while big ones hold their size, so you can tell them apart
-    const zbase = Math.min(1.8, Math.pow(cam.z, 0.7)), ZMIN = { small: 0.32, medium: 0.55, big: 0.85 };
+    const zbase = Math.min(1.8, Math.pow(cam.z, 0.7)), ZMIN = { small: 0.42, medium: 0.56, big: 0.72 };
     const zs = Math.max(0.5, zbase);
     N.forEach((s, i) => {
-      const sz = sizeOf(i), p = toS(s.x, s.y), sp = sprite(sz, s.tint);
-      const tw = 0.84 + 0.16 * Math.sin(t * 1.3 + s.ph);
-      const hot = i === hover || i === hd, half = sp.S * Math.max(ZMIN[sz], zbase) * (hot ? 1.12 : 1);
+      const sz = sizeOf(i), p = toS(s.x, s.y), sp = sprite(sz, s.v);
+      if (!sp.img.complete || !sp.img.naturalWidth) return;
+      // a little life: slow shimmer, and the big ones breathe very gently
+      const tw = 0.84 + 0.16 * Math.sin(t * 1.3 + s.ph), breath = sz === 'big' ? 1 + 0.02 * Math.sin(t * 0.5 + s.ph) : 1;
+      const hot = i === hover || i === hd, half = sp.S * breath * Math.max(ZMIN[sz], zbase) * (hot ? 1.12 : 1);
       g.globalAlpha = Math.min(1, tw * (hot ? 1.15 : 1));
-      g.drawImage(sp.c, p.x - half, p.y - half, half * 2, half * 2);
+      g.drawImage(sp.img, sp.sx, sp.sy, sp.sw, sp.sh, p.x - half, p.y - half, half * 2, half * 2);
     });
     g.globalAlpha = 1;
     // dropping a star onto another: a ring shows they'll connect
@@ -298,7 +232,9 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
       const p = toS(s.x, s.y);
       g.font = `${on ? 500 : 400} ${big ? 13 : 11.5}px Inter`; g.textAlign = 'center';
       g.fillStyle = `rgba(255,255,255,${on ? 0.95 : big ? 0.55 : 0.4})`;
-      g.fillText(s.n, p.x, p.y + rad(i) * 2.2 * Math.sqrt(cam.z) + 16);
+      // big stars: the name sits just below the ring of gas, not on top of it
+      const below = sizeOf(i) === 'big' ? S.big * 0.74 * Math.max(ZMIN.big, zbase) + 8 : rad(i) * 2.2 * Math.sqrt(cam.z);
+      g.fillText(s.n, p.x, p.y + below + 16);
     });
     if (hd >= 0 && hover >= 0 && hover !== hd) {
       const p = toS(N[hover].x, N[hover].y);
