@@ -34,5 +34,6 @@ for (let attempt = 1; ; attempt++) {
 run('git add -A');
 run(`git commit -m "Release ${pkg.version}"`);
 run(`git tag v${pkg.version}`);
-run('git push --follow-tags');
+run('git push');
+run(`git push origin v${pkg.version}`);
 console.log(`\n✓ wrayt ${pkg.version} is live. Installed apps update on their next start.\n`);
