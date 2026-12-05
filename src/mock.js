@@ -41,6 +41,9 @@ export function mockApi() {
     removeFont: async (f) => { fonts = fonts.filter((x) => x.family !== f); },
     saveImage: async (bytes, mime) => { const rel = `attachments/image-${images.size}.png`; images.set(rel, URL.createObjectURL(new Blob([bytes], { type: mime }))); return rel; },
     imageUrl: (rel) => images.get(rel) || rel,
+    readClipImage: async () => null,
+    fetchImage: async (url) => { const rel = `attachments/web-${images.size}.png`; images.set(rel, url); return rel; },
+    copyImage: async () => true,
     getSettings: async () => settings,
     setSettings: async (s) => void (settings = s),
   };

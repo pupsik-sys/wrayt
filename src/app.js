@@ -14,7 +14,9 @@ import { mockApi } from './mock.js';
 import { createDraw } from './draw.js';
 import { createFonts } from './fonts.js';
 import { isolateLine } from './lines.js';
-import { createImageExtension, insertImageFiles } from './image.js';
+import { createImageExtension, insertImageFiles, handleImagePaste, handleImageCopy, handleImageDrop, localizeImages } from './image.js';
+import { Highlight, Fold, insertFold, tableExtensions, TableInk, openTablePicker } from './blocks.js';
+import { createSlash, heading } from './slash.js';
 import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 
@@ -80,28 +82,46 @@ const editor = new Editor({
     StarterKit,
     Placeholder.configure({ placeholder: 'Start writing…' }),
     Markdown.configure({ html: true, linkify: false, breaks: false }),
-    TextStyle, FontFamily, createImageExtension(api),
+    TextStyle, FontFamily, createImageExtension(api, { flash: (m) => flash(m) }),
+    Highlight, Fold, ...tableExtensions, TableInk,
     WikiLinks, Shortcuts,
   ],
   editorProps: {
-    handleKeyDown: (_, e) => linkPopKey(e),
-    handlePaste: (_, e) => {
-      const files = e.clipboardData?.files;
-      if (!files?.length || ![...files].some((f) => f.type.startsWith('image/'))) return false;
-      insertImageFiles(editor, api, files);
-      return true;
-    },
-    handleDrop: (view, e) => {
+    handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e),
+    handlePaste: (_, e) => handleImagePaste(editor, api, e, flash),
+    handleDrop: (view, e, slice, moved) => {
+      if (handleImageDrop(view, e, slice, moved)) return true;
       const files = e.dataTransfer?.files;
       if (!files?.length || ![...files].some((f) => f.type.startsWith('image/'))) return false;
       e.preventDefault();
       const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
-      insertImageFiles(editor, api, files, at ? at.pos : null);
+      insertImageFiles(editor, api, files, at ? at.pos : null).catch(() => flash('Couldn’t add that image'));
       return true;
     },
+    handleDOMEvents: {
+      copy: (_, e) => handleImageCopy(editor, api, e),
+    },
   },
-  onUpdate: () => { if (!loading) { scheduleSave(); linkClosed(); } checkLinkPop(); fonts?.updateLabel(); },
-  onSelectionUpdate: () => { checkLinkPop(); fonts?.updateLabel(); },
+  onUpdate: () => {
+    if (!loading) { scheduleSave(); linkClosed(); localizeImages(editor, api); }
+    checkLinkPop(); slash?.check(); fonts?.updateLabel();
+  },
+  onSelectionUpdate: () => { checkLinkPop(); slash?.check(); fonts?.stick(); fonts?.updateLabel(); },
+});
+
+/* ---------- / commands ---------- */
+var slash = createSlash({
+  editor, el: $('slashPop'),
+  commands: [
+    { key: 'table', label: 'Table', hint: 'hand-drawn', run: (ed, at) => openTablePicker(ed, at) },
+    { key: 'block', label: 'Block', hint: 'opens & folds', run: (ed) => insertFold(ed) },
+    { key: 'h1', label: 'Heading 1', hint: 'Ctrl Shift 1', run: heading(1) },
+    { key: 'h2', label: 'Heading 2', hint: 'Ctrl Shift 2', run: heading(2) },
+    { key: 'h3', label: 'Heading 3', hint: 'Ctrl Shift 3', run: heading(3) },
+    { key: 'highlight', label: 'Highlight', hint: 'Ctrl Shift H', run: (ed) => ed.chain().focus().toggleHighlight().run() },
+    { key: 'code', label: 'Code', hint: 'monospace block', run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
+    { key: 'divider', label: 'Divider', hint: 'a thin line', run: (ed) => ed.chain().focus().setHorizontalRule().run() },
+  ],
 });
 
 const getMarkdown = () =>
@@ -111,11 +131,11 @@ const getMarkdown = () =>
 var fonts = createFonts({
   api, editor, flash: (m) => flash(m), page: document.querySelector('.page'),
   getNote: () => current, getSettings: () => settings, saveSettings: () => api.setSettings(settings),
+  openSettings: (tab) => openSettings(tab),
 });
 
-/* ---------- drawing ---------- */
+/* ---------- drawing (Ctrl+D) ---------- */
 const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m) });
-$('drawBtn').addEventListener('click', () => draw.toggle());
 
 /* ---------- saving ---------- */
 function scheduleSave() {
@@ -144,12 +164,23 @@ async function refresh() {
   renderList();
 }
 
-/* ---------- note tree (subnotes) ---------- */
-// parents live in .simpl/settings.json as { child: parent }; files stay flat so [[links]] keep working
+/* ---------- note tree (subnotes + your own order) ---------- */
+// parents live in .simpl/settings.json as { child: parent }; files stay flat so [[links]] keep working.
+// order: the names in the order you placed them. Notes not placed yet (new ones) come first, newest first.
 const parents = () => (settings.parents ||= {});
+const order = () => (settings.order ||= []);
 const exists = (n) => notes.some((x) => x.name === n);
 const parentOf = (n) => { const p = parents()[n]; return p && exists(p) ? p : null; };
-const childrenOf = (p) => notes.filter((n) => parentOf(n.name) === p);
+const sorted = (list) => {
+  const o = order();
+  return [...list].sort((a, b) => {
+    const ra = o.indexOf(a.name), rb = o.indexOf(b.name);
+    if (ra < 0 || rb < 0) return (ra >= 0) - (rb >= 0); // unplaced first, keeping newest-first
+    return ra - rb;
+  });
+};
+const childrenOf = (p) => sorted(notes.filter((n) => parentOf(n.name) === p));
+const topLevel = () => sorted(notes.filter((n) => !parentOf(n.name)));
 const isAncestor = (a, n) => { for (let p = parentOf(n); p; p = parentOf(p)) if (p === a) return true; return false; };
 const collapsed = () => (settings.collapsed ||= {});
 
@@ -157,63 +188,150 @@ function renderList() {
   const q = $('search').value.trim().toLowerCase();
   const row = (n, depth) => {
     const kids = childrenOf(n.name), closed = collapsed()[n.name];
-    return `<div class="item${n.name === current ? ' active' : ''}" draggable="true" data-name="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">`
+    return `<div class="item${n.name === current ? ' active' : ''}" data-name="${esc(n.name)}" data-depth="${depth}" style="padding-left:${10 + depth * 16}px">`
       + (kids.length ? `<i class="twist${closed ? '' : ' open'}" data-twist="${esc(n.name)}">▸</i>` : '<i class="dot"></i>')
       + `<span class="nm">${esc(n.name)}</span></div>`
       + (kids.length && !closed ? kids.map((k) => row(k, depth + 1)).join('') : '');
   };
   $('notes').innerHTML = q
     ? notes.filter((n) => n.name.toLowerCase().includes(q) || n.text.toLowerCase().includes(q)).map((n) => row(n, 0)).join('')
-    : notes.filter((n) => !parentOf(n.name)).map((n) => row(n, 0)).join('');
+    : topLevel().map((n) => row(n, 0)).join('');
 }
 
-function setParent(child, parent) {
-  if (parent && (parent === child || isAncestor(child, parent))) return flash("Can't put a note inside its own subnote");
-  dragName = null; $('dropTop').classList.remove('show', 'over');
-  if (parent) { parents()[child] = parent; delete collapsed()[parent]; } else delete parents()[child];
+// every note in the order you see it (collapsed ones included)
+function treeOrder() {
+  const out = [];
+  const walk = (n) => { out.push(n.name); childrenOf(n.name).forEach(walk); };
+  topLevel().forEach(walk);
+  return out;
+}
+
+// put a note somewhere: under `parent` (null = top level), before/after `ref`, or at the start/end
+function placeNote(name, parent, ref, where) {
+  if (parent && (parent === name || isAncestor(name, parent))) return flash("Can't put a note inside its own subnote");
+  const o = treeOrder().filter((n) => n !== name);
+  let i;
+  if (ref && o.includes(ref)) i = o.indexOf(ref) + (where === 'after' ? 1 : 0);
+  else i = where === 'start' ? 0 : o.length;
+  o.splice(i, 0, name);
+  settings.order = o;
+  if (parent) { parents()[name] = parent; delete collapsed()[parent]; } else delete parents()[name];
   api.setSettings(settings);
   renderList();
-  flash(parent ? `${child} → under ${parent}` : `${child} moved to top`);
 }
+const setParent = (child, parent) => {
+  placeNote(child, parent, parent ? null : parentOf(child), parent ? 'end' : 'after');
+  flash(parent ? `${child} → under ${parent}` : `${child} moved to top`);
+};
 
-// drag a note onto another note → subnote. Drag onto empty space / the NOTES label → top level.
-let dragName = null;
-$('notes').addEventListener('dragstart', (e) => {
+/* drag notes in the sidebar (mouse/pen/touch):
+   onto the middle of a note → becomes its subnote
+   onto the top/bottom edge of a note → goes right above/below it, at that note's level
+   below the list or onto "↑ Drop here" → top level · anywhere outside the sidebar → out of its parent
+   near the top/bottom of the list it scrolls by itself */
+let drag = null, suppressClick = false;
+const dropLine = document.createElement('div'); dropLine.className = 'drop-line';
+$('notes').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest('[data-twist]') || $('search').value.trim()) return;
   const d = e.target.closest('[data-name]'); if (!d) return;
-  dragName = d.dataset.name;
-  e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', dragName);
-  d.classList.add('dragging');
-  $('dropTop').classList.toggle('show', !!parentOf(dragName));
+  drag = { name: d.dataset.name, el: d, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, started: false, target: null };
 });
-addEventListener('dragend', () => { dragName = null; $('dropTop').classList.remove('show', 'over'); document.querySelectorAll('.drop-in,.dragging').forEach((x) => x.classList.remove('drop-in', 'dragging')); $('notes').classList.remove('drop-top'); });
-$('notes').addEventListener('dragover', (e) => {
-  if (!dragName) return;
+function startDrag() {
+  drag.started = true;
+  drag.el.classList.add('dragging');
+  document.body.classList.add('note-dragging');
+  drag.ghost = document.createElement('div');
+  drag.ghost.className = 'drag-ghost glass';
+  drag.ghost.textContent = drag.name;
+  document.body.append(drag.ghost);
+  // the "move out" zone floats over the search box, so the list never jumps under the cursor
+  const s = $('search'), z = $('dropTop');
+  Object.assign(z.style, { top: s.offsetTop + 'px', left: s.offsetLeft + 'px', width: s.offsetWidth + 'px', height: s.offsetHeight + 'px' });
+  z.classList.toggle('show', !!parentOf(drag.name));
+  getSelection()?.removeAllRanges();
+  requestAnimationFrame(autoScroll);
+}
+function clearDrop() {
+  document.querySelectorAll('.drop-in').forEach((x) => x.classList.remove('drop-in'));
+  $('dropTop').classList.remove('over');
+  dropLine.remove();
+  if (drag?.ghost) drag.ghost.classList.remove('out');
+}
+function showLine(y, indent) {
+  const box = $('notes').getBoundingClientRect();
+  dropLine.style.top = (y - box.top + $('notes').scrollTop - 1) + 'px';
+  dropLine.style.left = indent + 'px';
+  $('notes').append(dropLine);
+}
+function findDrop(x, y) {
+  const name = drag.name;
+  const t = document.elementFromPoint(x, y);
+  if (!t) return null;
+  if (t.closest('#dropTop')) return parentOf(name) ? { kind: 'top' } : null;
+  if (!t.closest('#side')) return parentOf(name) ? { kind: 'out' } : null;
+  const row = t.closest('#notes [data-name]');
+  if (!row) return t.closest('#notes') ? { kind: 'end' } : null;
+  const ref = row.dataset.name;
+  if (ref === name || isAncestor(name, ref)) return null;
+  const r = row.getBoundingClientRect(), rel = (y - r.top) / r.height;
+  if (rel > 0.28 && rel < 0.72) return { kind: 'in', ref, row };
+  const after = rel >= 0.72;
+  // bottom edge of an open parent = first place among its subnotes
+  if (after && childrenOf(ref).length && !collapsed()[ref]) {
+    const first = childrenOf(ref).find((k) => k.name !== name);
+    return first ? { kind: 'before', ref: first.name, parent: ref, row, y: r.bottom, depth: +row.dataset.depth + 1 } : { kind: 'in', ref, row };
+  }
+  return { kind: after ? 'after' : 'before', ref, parent: parentOf(ref), row, y: after ? r.bottom : r.top, depth: +row.dataset.depth };
+}
+function showDrop(d) {
+  clearDrop();
+  if (!d) return;
+  if (d.kind === 'in') d.row.classList.add('drop-in');
+  else if (d.kind === 'before' || d.kind === 'after') showLine(d.y, 10 + d.depth * 16);
+  else if (d.kind === 'end') { const last = $('notes').lastElementChild; showLine(last ? last.getBoundingClientRect().bottom : $('notes').getBoundingClientRect().top + 4, 10); }
+  else if (d.kind === 'top') $('dropTop').classList.add('over');
+  else if (d.kind === 'out') drag.ghost.classList.add('out');
+}
+function autoScroll() {
+  if (!drag?.started) return;
+  const n = $('notes'), r = n.getBoundingClientRect(), edge = 36;
+  if (drag.x > r.left - 40 && drag.x < r.right + 40) {
+    if (drag.y < r.top + edge) n.scrollTop -= Math.ceil((r.top + edge - drag.y) / 4);
+    else if (drag.y > r.bottom - edge) n.scrollTop += Math.ceil((drag.y - (r.bottom - edge)) / 4);
+  }
+  drag.target = findDrop(drag.x, drag.y); showDrop(drag.target);
+  requestAnimationFrame(autoScroll);
+}
+addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (!drag.started) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return; startDrag(); }
   e.preventDefault();
-  const d = e.target.closest('[data-name]');
-  document.querySelectorAll('.drop-in').forEach((x) => x !== d && x.classList.remove('drop-in'));
-  if (d && d.dataset.name !== dragName) d.classList.add('drop-in');
-  $('notes').classList.toggle('drop-top', !d && !!parentOf(dragName));
+  drag.ghost.style.transform = `translate(${e.clientX + 14}px, ${e.clientY - 12}px)`;
+  drag.target = findDrop(drag.x, drag.y); showDrop(drag.target);
 });
-$('notes').addEventListener('drop', (e) => {
-  if (!dragName) return;
-  e.preventDefault();
-  const d = e.target.closest('[data-name]');
-  if (d && d.dataset.name !== dragName) setParent(dragName, d.dataset.name);
-  else if (!d && parentOf(dragName)) setParent(dragName, null);
-});
-// drag out: the drop zone at the top, or anywhere outside the sidebar
-$('dropTop').addEventListener('dragover', (e) => { if (dragName) { e.preventDefault(); $('dropTop').classList.add('over'); } });
-$('dropTop').addEventListener('dragleave', () => $('dropTop').classList.remove('over'));
-$('dropTop').addEventListener('drop', (e) => { if (!dragName) return; e.preventDefault(); e.stopPropagation(); setParent(dragName, null); });
-addEventListener('dragover', (e) => { if (dragName && !e.target.closest('#side')) e.preventDefault(); }, true);
-addEventListener('drop', (e) => {
-  if (!dragName || e.target.closest('#side')) return;
-  e.preventDefault(); e.stopPropagation(); // don't drop the note name into the text
-  if (parentOf(dragName)) setParent(dragName, null);
-}, true);
-// keep the sidebar open while dragging
-$('side').addEventListener('dragenter', () => $('side').classList.add('open'));
+function endDrag(apply) {
+  const d = drag; drag = null;
+  if (!d) return;
+  clearDrop();
+  d.ghost?.remove();
+  d.el.classList.remove('dragging');
+  document.body.classList.remove('note-dragging');
+  $('dropTop').classList.remove('show');
+  if (!d.started) return;
+  suppressClick = true; setTimeout(() => (suppressClick = false), 0);
+  const t = apply && d.target;
+  if (!t) return;
+  if (t.kind === 'in') { placeNote(d.name, t.ref, null, 'end'); flash(`${d.name} → under ${t.ref}`); }
+  else if (t.kind === 'before' || t.kind === 'after') placeNote(d.name, t.parent || null, t.ref, t.kind);
+  else if (t.kind === 'top') placeNote(d.name, null, null, 'start');
+  else if (t.kind === 'end') placeNote(d.name, null, null, 'end');
+  else if (t.kind === 'out') setParent(d.name, null);
+  if (!$('side').matches(':hover')) $('side').classList.remove('open');
+}
+addEventListener('pointerup', () => endDrag(true));
+addEventListener('pointercancel', () => endDrag(false));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.started) { e.stopPropagation(); endDrag(false); } }, true);
 
 async function openNote(name) {
   if (saveTimer) await save();
@@ -263,6 +381,8 @@ async function renameCurrent() {
   for (const [c, p] of Object.entries(parents())) { if (p === old) parents()[c] = name; if (c === old) { parents()[name] = p; delete parents()[c]; } }
   api.setSettings(settings);
   if (settings.sizes?.[old]) { settings.sizes[name] = settings.sizes[old]; delete settings.sizes[old]; api.setSettings(settings); }
+  if (settings.order) { settings.order = settings.order.map((n) => (n === old ? name : n)); api.setSettings(settings); }
+  if (settings.writeFont?.[old]) { settings.writeFont[name] = settings.writeFont[old]; delete settings.writeFont[old]; api.setSettings(settings); }
   loading = true; editor.commands.setContent(await api.read(current)); loading = false;
   $('title').value = name;
 }
@@ -287,21 +407,39 @@ function checkLinkPop() {
   // best matches first: starts-with, then contains
   const starts = others.filter((n) => n.name.toLowerCase().startsWith(q));
   const contains = others.filter((n) => !n.name.toLowerCase().startsWith(q) && n.name.toLowerCase().includes(q));
-  const items = [...starts, ...contains].slice(0, 7).map((n) => n.name);
+  const items = [...starts, ...contains].slice(0, 80).map((n) => n.name);
   const exact = items.some((n) => n.toLowerCase() === q);
   // a brand-new name goes first, unless an existing note starts with what you typed
   if (typed && !exact) starts.length ? items.push({ create: typed }) : items.unshift({ create: typed });
   pop.items = items; pop.sel = Math.min(pop.sel, items.length - 1); pop.open = items.length > 0;
   if (!pop.open) return hidePop();
-  const c = editor.view.coordsAtPos($from.pos);
   const el = $('linkPop');
-  el.innerHTML = items.map((it, i) => typeof it === 'string'
-    ? `<div data-i="${i}" class="${i === pop.sel ? 'sel' : ''}"><span>${esc(it)}</span></div>`
-    : `<div data-i="${i}" class="create${i === pop.sel ? ' sel' : ''}"><span>＋ ${esc(it.create)}</span><em>new note</em></div>`).join('')
-    + `<p class="pop-hint">Enter link · Ctrl+Enter link &amp; open · Esc</p>`;
-  el.style.left = c.left + 'px'; el.style.top = c.bottom + 8 + 'px';
+  // only rebuild when the list changed, so scrolling inside it isn't reset
+  const key = JSON.stringify(items);
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    el.innerHTML = `<div class="pop-list">` + items.map((it, i) => typeof it === 'string'
+      ? `<div data-i="${i}"><span>${esc(it)}</span></div>`
+      : `<div data-i="${i}" class="create"><span>＋ ${esc(it.create)}</span><em>new note</em></div>`).join('')
+      + `</div><p class="pop-hint">Enter link · Ctrl+Enter link &amp; open · Esc</p>`;
+  }
+  el.querySelectorAll('[data-i]').forEach((d) => d.classList.toggle('sel', +d.dataset.i === pop.sel));
   el.classList.remove('hidden');
+  placePop();
+  el.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
+// keep the list under the cursor (above it near the bottom of the window), also while the page scrolls
+function placePop() {
+  if (!pop.open) return;
+  const el = $('linkPop');
+  const c = editor.view.coordsAtPos(editor.state.selection.from);
+  const h = el.offsetHeight || 260;
+  el.style.left = Math.min(c.left, innerWidth - el.offsetWidth - 12) + 'px';
+  el.style.top = (c.bottom + 8 + h > innerHeight - 8 ? Math.max(8, c.top - h - 8) : c.bottom + 8) + 'px';
+}
+$('scroll').addEventListener('scroll', placePop, { passive: true });
+// the mouse wheel scrolls the list, never the note behind it
+$('linkPop').addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 // one note per new link, however it was made (popup or typing ]] yourself)
 const making = new Map();
 function ensureNote(name) {
@@ -327,7 +465,7 @@ function linkClosed() {
   const m = before.match(/\[\[([^\[\]\n|#]+)(?:[|#][^\]\n]*)?\]\]$/);
   if (m) ensureNote(m[1]);
 }
-function hidePop() { pop.open = false; pop.sel = 0; pop.query = ''; $('linkPop').classList.add('hidden'); }
+function hidePop() { pop.open = false; pop.sel = 0; pop.query = ''; $('linkPop').classList.add('hidden'); delete $('linkPop').dataset.key; }
 async function pickLink(i, openIt) {
   const it = pop.items[i]; if (!it) return;
   const isNew = typeof it !== 'string';
@@ -353,6 +491,34 @@ $('linkPop').addEventListener('mousedown', (e) => {
   e.preventDefault(); pickLink(+d.dataset.i, e.ctrlKey);
 });
 
+// right-click a table cell or an image → what you can do with it
+$('editor').addEventListener('contextmenu', (e) => {
+  const cell = e.target.closest('td, th'), pic = e.target.closest('.img-wrap');
+  if (!cell && !pic) return;
+  e.preventDefault();
+  if (pic) {
+    const b = pic.querySelector('[data-copy]');
+    return showMenu(e.clientX, e.clientY, 'Image', [
+      { label: 'Copy image', run: () => b?.click() },
+      { label: 'Left, text beside', run: () => pic.querySelector('[data-place="left"]')?.click() },
+      { label: 'Centre', run: () => pic.querySelector('[data-place=""]')?.click() },
+      { label: 'Right, text beside', run: () => pic.querySelector('[data-place="right"]')?.click() },
+    ]);
+  }
+  const p = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
+  if (p) editor.commands.setTextSelection(p.pos);
+  const run = (cmd) => () => editor.chain().focus()[cmd]().run();
+  showMenu(e.clientX, e.clientY, 'Table', [
+    { label: 'Add row above', run: run('addRowBefore') },
+    { label: 'Add row below', run: run('addRowAfter') },
+    { label: 'Add column left', run: run('addColumnBefore') },
+    { label: 'Add column right', run: run('addColumnAfter') },
+    { label: 'Delete row', run: run('deleteRow') },
+    { label: 'Delete column', run: run('deleteColumn') },
+    { label: 'Delete table', run: run('deleteTable') },
+  ]);
+});
+
 // click a [[link]] → open (or create) that note
 $('editor').addEventListener('click', (e) => {
   const l = e.target.closest('.wikilink');
@@ -376,12 +542,13 @@ const side = $('side');
 const openSide = () => side.classList.add('open');
 $('edge').addEventListener('mouseenter', openSide);
 $('grip').addEventListener('mouseenter', openSide);
-side.addEventListener('mouseleave', () => { if (document.activeElement !== $('search')) side.classList.remove('open'); });
+side.addEventListener('mouseleave', () => { if (document.activeElement !== $('search') && !drag?.started) side.classList.remove('open'); });
 $('search').addEventListener('input', renderList);
 $('search').addEventListener('blur', () => { if (!side.matches(':hover')) side.classList.remove('open'); });
 $('notes').addEventListener('click', (e) => {
   const t = e.target.closest('[data-twist]');
   if (t) { const n = t.dataset.twist; collapsed()[n] ? delete collapsed()[n] : (collapsed()[n] = true); api.setSettings(settings); renderList(); return; }
+  if (suppressClick) return; // that was the end of a drag
   const d = e.target.closest('[data-name]'); if (d) openNote(d.dataset.name);
 });
 $('notes').addEventListener('contextmenu', (e) => {
@@ -395,6 +562,7 @@ $('notes').addEventListener('contextmenu', (e) => {
       if (name === current) { clearTimeout(saveTimer); saveTimer = null; }
       await api.trash(name);
       for (const [c, p] of Object.entries(parents())) if (p === name || c === name) delete parents()[c];
+      if (settings.order) settings.order = settings.order.filter((n) => n !== name);
       api.setSettings(settings);
       await refresh();
       if (name === current) { current = null; notes.length ? openNote(notes[0].name) : newNote(); }
@@ -463,7 +631,7 @@ async function start() {
   await refresh();
   if (!notes.length) {
     await api.create('Welcome');
-    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic\n- Type [[ to link another note\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
+    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
     await refresh();
   }
   const last = notes.find((n) => n.name === settings.last);
@@ -472,7 +640,6 @@ async function start() {
 $('pickVault').addEventListener('click', async () => { if (await api.pickVault()) start(); });
 start();
 
-$('openFonts').addEventListener('click', () => { side.classList.remove('open'); fonts.open('mine'); });
 
 /* ---------- updates ---------- */
 api.onUpdateReady?.((v) => {
@@ -499,19 +666,23 @@ function applySpell() {
 }
 applySpell();
 $('tglSpell').addEventListener('click', () => { prefs.spellcheck = !prefs.spellcheck; savePrefs(); applySpell(); });
-async function openSettings() {
+function showTab(tab) {
+  document.querySelectorAll('.set-tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  document.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tab));
+  document.querySelector('.settings').classList.toggle('wide', tab === 'fonts');
+  if (tab === 'fonts') fonts.showPane();
+}
+async function openSettings(tab) {
   side.classList.remove('open');
+  $('settings').classList.remove('hidden');
+  showTab(typeof tab === 'string' ? tab : document.querySelector('.set-tabs button.on')?.dataset.tab || 'general');
   $('setVault').textContent = (await api.currentVault()) || '';
   $('setVersion').textContent = api.version ? 'wrayt ' + (await api.version()) : 'wrayt (preview)';
-  $('settings').classList.remove('hidden');
 }
-$('openSettings').addEventListener('click', openSettings);
-$('setBtn').addEventListener('click', openSettings);
+$('openSettings').addEventListener('click', () => openSettings());
 addEventListener('keydown', (e) => { if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); } });
 document.querySelector('.set-tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-tab]'); if (!b) return;
-  document.querySelectorAll('.set-tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  document.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.tab));
+  const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab);
 });
 $('setClose').addEventListener('click', () => $('settings').classList.add('hidden'));
 $('settings').addEventListener('mousedown', (e) => { if (e.target.id === 'settings') $('settings').classList.add('hidden'); });

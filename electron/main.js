@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session, clipboard, nativeImage, ClipboardItem } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { pathToFileURL } = require('url');
@@ -125,8 +125,10 @@ ipcMain.handle('drawing:write', async (_, name, svg) => {
 require('./fonts')(() => vault);
 
 const IMG_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp' };
-ipcMain.handle('image:save', async (_, bytes, mime) => {
-  if (!(bytes instanceof Uint8Array) || bytes.length > MAX_IMG) throw new Error('Bad image');
+const EXT_IMG = Object.fromEntries(Object.entries(IMG_EXT).map(([m, e]) => [e, m]));
+EXT_IMG.jpeg = 'image/jpeg';
+async function saveImage(bytes, mime) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_IMG) throw new Error('Bad image');
   const ext = IMG_EXT[mime] || 'png';
   await fs.mkdir(path.join(vault, 'attachments'), { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -135,6 +137,55 @@ ipcMain.handle('image:save', async (_, bytes, mime) => {
   while (await fs.access(inVault(rel)).then(() => true, () => false));
   await fs.writeFile(inVault(rel), Buffer.from(bytes));
   return rel;
+}
+ipcMain.handle('image:save', (_, bytes, mime) => saveImage(bytes, mime));
+
+// Paste: an image that Windows has on the clipboard but the page can't see as a file
+// (screenshots from some tools, images copied in other apps, an image file copied in Explorer)
+// (Electron 45+ has the async, browser-style clipboard: read() gives ClipboardItems by MIME type)
+const blobBytes = async (item, type) => new Uint8Array(await (await item.getType(type)).arrayBuffer());
+ipcMain.handle('clip:readImage', async () => {
+  const items = await clipboard.read().catch(() => []);
+  for (const item of items) {
+    const type = item.types.find((t) => IMG_EXT[t]);
+    if (type) {
+      const bytes = await blobBytes(item, type).catch(() => null);
+      if (bytes && bytes.length) return saveImage(bytes, type);
+    }
+  }
+  for (const item of items) {
+    const type = item.types.find((t) => /format="FileNameW"/i.test(t));
+    if (!type) continue;
+    const raw = Buffer.from(await blobBytes(item, type).catch(() => new Uint8Array()));
+    const file = raw.toString('ucs2').replace(/\0[\s\S]*$/, '');
+    const mime = EXT_IMG[path.extname(file).slice(1).toLowerCase()];
+    if (mime) {
+      const st = await fs.stat(file).catch(() => null);
+      if (st && st.isFile() && st.size <= MAX_IMG) return saveImage(new Uint8Array(await fs.readFile(file)), mime);
+    }
+  }
+  return null;
+});
+
+// Paste from a web page: download the picture into the vault (http/https images only, size-limited)
+ipcMain.handle('image:fetch', async (_, url) => {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 4000) throw new Error('Bad url');
+  const res = await net.fetch(url, { redirect: 'follow' });
+  const mime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!res.ok || !IMG_EXT[mime]) throw new Error('Not an image');
+  if (Number(res.headers.get('content-length') || 0) > MAX_IMG) throw new Error('Too big');
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return saveImage(buf, mime);
+});
+
+// Copy: put a vault image on the clipboard as a real picture, so it pastes anywhere
+ipcMain.handle('clip:copyImage', async (_, rel) => {
+  if (typeof rel !== 'string' || !rel.startsWith('attachments/')) throw new Error('Bad image');
+  const img = nativeImage.createFromPath(inVault(rel));
+  if (img.isEmpty()) return false;
+  const png = img.toPNG();
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+  return true;
 });
 
 ipcMain.handle('settings:get', () => readJSON(settingsFile(), {}));

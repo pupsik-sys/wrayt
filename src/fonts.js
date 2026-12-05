@@ -9,7 +9,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export const cssFamily = (f) => (/^[a-z][a-z ]*$/i.test(f) ? f : `"${f.replace(/"/g, '')}"`);
 const stack = (f) => `${cssFamily(f)}, Inter, system-ui, sans-serif`;
 
-export function createFonts({ api, editor, getNote, getSettings, saveSettings, flash, page }) {
+export function createFonts({ api, editor, getNote, getSettings, saveSettings, flash, page, openSettings }) {
   let installed = [];          // family names from the vault
   let catalog = null, cat = 'all', shown = 60;
   let removable = new Set();
@@ -50,9 +50,29 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     });
   }
 
+  // The font you picked last keeps going: an empty line you click into writes in it too
+  // (a font on an empty line only lives in the cursor and was lost on every click before).
+  const writeFonts = () => (getSettings().writeFont ||= {});
+  function remember(family) {
+    if (family && family !== noteFont()) writeFonts()[getNote()] = family; else delete writeFonts()[getNote()];
+    saveSettings();
+  }
+  function stick() {
+    const { selection, storedMarks } = editor.state;
+    const f = writeFonts()[getNote()];
+    if (!f || !selection.empty) return;
+    const { $from } = selection;
+    if (!$from.parent.isTextblock || $from.parent.content.size || $from.parent.type.spec.code) return;
+    if (storedMarks?.some((m) => m.type.name === 'textStyle' && m.attrs.fontFamily)) return;
+    editor.commands.setFontFamily(cssFamily(f));
+    updateLabel();
+  }
+
   let scope = 'line';
   function useFont(family) {
     const sel = editor.state.selection;
+    if (scope === 'note' && sel.empty) delete writeFonts()[getNote()];
+    else remember(family);
     if (!sel.empty) {
       if (family === noteFont()) editor.chain().focus().unsetFontFamily().run();
       else editor.chain().focus().setFontFamily(cssFamily(family)).run();
@@ -96,6 +116,7 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     const c = editor.chain().focus();
     if (f.startsWith('h')) c.toggleHeading({ level: +f[1] }).run();
     else if (f === 'bold') c.toggleBold().run();
+    else if (f === 'highlight') c.toggleHighlight().run();
     else c.toggleItalic().run();
     updateLabel();
   });
@@ -141,12 +162,8 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     showPicker();
   });
 
-  /* ---- library ---- */
-  const lib = $('library');
-  $('getFonts').addEventListener('click', openLibrary);
-  $('libClose').addEventListener('click', () => lib.classList.add('hidden'));
-  lib.addEventListener('mousedown', (e) => { if (e.target === lib) lib.classList.add('hidden'); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !lib.classList.contains('hidden')) { e.stopPropagation(); lib.classList.add('hidden'); } }, true);
+  /* ---- library (lives in Settings → Fonts) ---- */
+  $('getFonts').addEventListener('click', () => openLibrary('all'));
   $('libCats').innerHTML = CATS.map(([k, l]) => `<button data-cat="${k}" class="${k === cat ? 'on' : ''}">${l}</button>`).join('');
   $('libCats').addEventListener('click', (e) => {
     const b = e.target.closest('[data-cat]'); if (!b) return;
@@ -160,11 +177,14 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     if (l.scrollTop + l.clientHeight > l.scrollHeight - 300) { shown += 60; renderLib(true); }
   });
 
-  async function openLibrary(tab) {
+  // open Settings on the Fonts tab
+  function openLibrary(tab) {
     hidePicker();
     if (typeof tab === 'string') { cat = tab; shown = 60; $('libCats').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.cat === cat)); }
-    lib.classList.remove('hidden');
-    $('libSearch').focus();
+    openSettings('fonts');
+  }
+  // called when the Fonts tab shows
+  async function showPane() {
     if (catalog || cat === 'mine') { renderLib(); if (catalog) return; }
     else $('libList').innerHTML = `<div class="lib-msg">Loading fonts…</div>`;
     try { catalog = await api.fontCatalog(); renderLib(); }
@@ -228,8 +248,10 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
 
   return {
     open: openLibrary,
+    showPane,
     load: loadInstalled,
     applyNoteFont,
+    stick,
     updateLabel: () => { updateLabel(); refreshBar(); },
   };
 }

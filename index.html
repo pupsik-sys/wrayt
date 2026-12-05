@@ -29,7 +29,6 @@
     <div class="item muted" id="newNote">+ New note</div>
     <div class="label">View</div>
     <div class="item" id="openUni">✦ Universe</div>
-    <div class="item" id="openFonts">Aa Fonts</div>
     <div class="item" id="exportPdf">⤓ Export as PDF</div>
     <div class="item" id="openSettings">⚙ Settings</div>
   </aside>
@@ -54,6 +53,7 @@
     <span class="sep"></span>
     <button data-fmt="bold" title="Bold (Ctrl+B)"><b>B</b></button>
     <button data-fmt="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button data-fmt="highlight" title="Highlight (Ctrl+Shift+H)"><span class="hl-ico">H</span></button>
     </div>
   </div>
 
@@ -72,7 +72,7 @@
         <div class="lib-title">Settings</div>
         <button id="setClose" class="lib-close">✕</button>
       </div>
-      <div class="set-tabs"><button data-tab="general" class="on">General</button><button data-tab="controls">Controls</button></div>
+      <div class="set-tabs"><button data-tab="general" class="on">General</button><button data-tab="fonts">Fonts</button><button data-tab="controls">Controls</button></div>
       <div class="set-body" data-pane="general">
       <div class="set-row">
         <div><div class="set-name">Spell check</div><div class="set-sub">Red underlines under misspelled words</div></div>
@@ -87,21 +87,35 @@
         <button id="changeVault" class="set-btn">Change…</button>
       </div>
       </div>
+      <div class="set-body set-fonts hidden" data-pane="fonts">
+        <input id="libSearch" class="search lib-search" placeholder="Search fonts" spellcheck="false">
+        <div id="libCats" class="lib-cats"></div>
+        <div id="libList" class="lib-list"></div>
+      </div>
       <div class="set-body hidden" data-pane="controls">
         <div class="kb-group">Writing</div>
         <div class="kb-row"><span>Heading 1 / 2 / 3</span><span class="kb"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd><span class="kb-sep">/</span><kbd>2</kbd><span class="kb-sep">/</span><kbd>3</kbd></span></div>
         <div class="kb-row"><span>Normal text</span><span class="kb"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>0</kbd></span></div>
         <div class="kb-row"><span>Bold</span><span class="kb"><kbd>Ctrl</kbd><kbd>B</kbd></span></div>
         <div class="kb-row"><span>Italic</span><span class="kb"><kbd>Ctrl</kbd><kbd>I</kbd></span></div>
+        <div class="kb-row"><span>Highlight</span><span class="kb"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd></span></div>
+        <div class="kb-row"><span>Insert menu (table, block, …)</span><span class="kb"><kbd>/</kbd></span></div>
+        <div class="kb-row"><span>Hand-drawn table</span><span class="kb"><kbd>/table</kbd></span></div>
+        <div class="kb-row"><span>Block that opens &amp; folds</span><span class="kb"><kbd>/block</kbd></span></div>
+        <div class="kb-row"><span>Next table cell</span><span class="kb"><kbd>Tab</kbd></span></div>
         <div class="kb-row"><span>Line break in the same paragraph</span><span class="kb"><kbd>Shift</kbd><kbd>Enter</kbd></span></div>
         <div class="kb-row"><span>Link a note</span><span class="kb"><kbd>[[</kbd></span></div>
         <div class="kb-row"><span>Link & open the note</span><span class="kb"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
         <div class="kb-row"><span>Paste image</span><span class="kb"><kbd>Ctrl</kbd><kbd>V</kbd></span></div>
+        <div class="kb-row"><span>Copy a selected image</span><span class="kb"><kbd>Ctrl</kbd><kbd>C</kbd></span></div>
+        <div class="kb-row"><span>Picture to the side / in a row</span><span class="kb"><em>⇤ ⇥ on the picture, or drag onto another</em></span></div>
         <div class="kb-group">Notes</div>
         <div class="kb-row"><span>New note</span><span class="kb"><kbd>Ctrl</kbd><kbd>N</kbd></span></div>
         <div class="kb-row"><span>Search notes</span><span class="kb"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
         <div class="kb-row"><span>Export as PDF</span><span class="kb"><kbd>Ctrl</kbd><kbd>P</kbd></span></div>
         <div class="kb-row"><span>Make a subnote</span><span class="kb"><em>Drag onto a note</em></span></div>
+        <div class="kb-row"><span>Reorder notes</span><span class="kb"><em>Drag above / below a note</em></span></div>
+        <div class="kb-row"><span>Out of its parent</span><span class="kb"><em>Drag out of the sidebar</em></span></div>
         <div class="kb-group">Views</div>
         <div class="kb-row"><span>Universe</span><span class="kb"><kbd>Ctrl</kbd><kbd>G</kbd></span></div>
         <div class="kb-row"><span>Back to writing</span><span class="kb"><kbd>Esc</kbd></span></div>
@@ -116,7 +130,8 @@
         <div class="kb-row"><span>Undo</span><span class="kb"><kbd>Ctrl</kbd><kbd>Z</kbd></span></div>
         <div class="kb-row"><span>Done</span><span class="kb"><kbd>Esc</kbd></span></div>
         <div class="kb-group">Universe</div>
-        <div class="kb-row"><span>Connect two notes</span><span class="kb"><em>Drag star → star</em></span></div>
+        <div class="kb-row"><span>Move a star (connected ones follow)</span><span class="kb"><em>Drag a star</em></span></div>
+        <div class="kb-row"><span>Connect two notes</span><span class="kb"><em>Drop a star onto another</em></span></div>
         <div class="kb-row"><span>Star size</span><span class="kb"><em>Right-click a star</em></span></div>
         <div class="kb-row"><span>Zoom / Move</span><span class="kb"><em>Scroll / Drag</em></span></div>
       </div>
@@ -124,20 +139,7 @@
     </div>
   </div>
 
-  <div id="library" class="library-wrap hidden">
-    <div class="library glass">
-      <div class="lib-head">
-        <div class="lib-title">Font library <span>free &amp; open source</span></div>
-        <button id="libClose" class="lib-close">✕</button>
-      </div>
-      <input id="libSearch" class="search lib-search" placeholder="Search fonts" spellcheck="false">
-      <div id="libCats" class="lib-cats"></div>
-      <div id="libList" class="lib-list"></div>
-    </div>
-  </div>
 
-  <button id="setBtn" class="set-fab glass" title="Settings (Ctrl+,)">⚙</button>
-  <button id="drawBtn" class="draw-btn glass" title="Draw (Ctrl+D)">✎</button>
   <div id="drawBar" class="draw-bar glass">
     <button data-tool="pen" title="Pen (P)">✎ Pen</button>
     <button data-tool="eraser" title="Eraser (E)">◌ Eraser</button>
@@ -152,6 +154,7 @@
   </div>
 
   <div id="linkPop" class="pop glass hidden"></div>
+  <div id="slashPop" class="pop glass hidden"></div>
   <div id="ctx" class="pop glass hidden"></div>
   <div id="status" class="status"></div>
 
@@ -159,7 +162,7 @@
   <div id="uni">
     <canvas id="sky"></canvas>
     <div class="uni-ui glass"><button id="backBtn">← Write</button><button id="fitBtn">Center</button></div>
-    <div class="uni-tip glass">Drag star → star to connect · Right-click to size · Click to open · Scroll to zoom</div>
+    <div class="uni-tip glass">Drag a star to move it · Drop it on another to connect · Right-click to size · Click to open · Scroll to zoom</div>
   </div>
 
   <script type="module" src="/src/app.js"></script>
