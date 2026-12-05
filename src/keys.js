@@ -23,6 +23,14 @@ export const IndentParagraph = Paragraph.extend({
     return {
       markdown: {
         serialize(state, node, parent, index) {
+          // an empty line between other lines is kept as <p></p> (plain markdown would merge the blank
+          // lines away, and drawings made in that space would end up on top of the text below)
+          if (!node.childCount && !node.attrs.indent && parent?.type.name === 'doc') {
+            let later = false;
+            for (let i = index + 1; i < parent.childCount; i++) if (parent.child(i).childCount || parent.child(i).isAtom) { later = true; break; }
+            if (later) { state.write('<p></p>'); state.closeBlock(node); }
+            return;
+          }
           if (!node.attrs.indent) return defaultMarkdownSerializer.nodes.paragraph(state, node, parent, index);
           state.write(getHTMLFromFragment(Fragment.from(node), node.type.schema).replace(/\n/g, ' '));
           state.closeBlock(node);

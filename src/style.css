@@ -18,7 +18,9 @@ html,body{height:100%;background:#000;color:var(--text);font-family:Inter,system
   border:1px solid var(--edge);
   box-shadow:inset 0 1px 0 var(--hi),inset 0 -1px 0 rgba(255,255,255,.03),0 20px 60px rgba(0,0,0,.8);
 }
-.dragbar{position:fixed;top:0;left:0;right:140px;height:36px;-webkit-app-region:drag;z-index:30}
+/* the window-drag strip is 36 real pixels at any zoom (it used to grow with zoom and swallow clicks on buttons below it) */
+.dragbar{position:fixed;top:0;left:0;right:calc(140px / var(--app-zoom,1));height:calc(36px / var(--app-zoom,1));-webkit-app-region:drag;z-index:30}
+button,.glass,.side,.grip,.uni-ui,.img-tools{-webkit-app-region:no-drag}
 
 /* welcome */
 .welcome{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:40;background:#000}
@@ -92,9 +94,21 @@ html,body{height:100%;background:#000;color:var(--text);font-family:Inter,system
 /* images */
 .img-wrap{margin:22px 0;display:flex;justify-content:center}
 .img-box{position:relative;max-width:100%;line-height:0}
-.img-box img{display:block;width:100%;max-width:100%;object-fit:cover;border-radius:12px;
+.img-frame{position:relative;overflow:hidden;border-radius:12px;
   box-shadow:0 0 0 1px rgba(255,255,255,.08),0 20px 50px rgba(0,0,0,.6)}
-.img-wrap.selected img,.img-box.resizing img{box-shadow:0 0 0 1.5px rgba(255,255,255,.7),0 0 24px rgba(255,255,255,.15)}
+.img-box img{display:block;width:100%;max-width:100%;object-fit:cover}
+.img-wrap.selected .img-frame,.img-box.resizing .img-frame{box-shadow:0 0 0 1.5px rgba(255,255,255,.7),0 0 24px rgba(255,255,255,.15)}
+/* crop mode: the whole picture, dimmed outside the part you keep */
+.img-box.cropping .img-frame{overflow:hidden;cursor:default}
+.crop-dim{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.6);pointer-events:none}
+.crop-rect{position:absolute;z-index:3;outline:1.5px solid rgba(255,255,255,.9);cursor:move}
+.crop-h{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#fff;box-shadow:0 0 8px rgba(0,0,0,.6)}
+.crop-n{left:50%;top:0;cursor:ns-resize}.crop-s{left:50%;top:100%;cursor:ns-resize}
+.crop-w{left:0;top:50%;cursor:ew-resize}.crop-e{left:100%;top:50%;cursor:ew-resize}
+.crop-nw{left:0;top:0;cursor:nwse-resize}.crop-se{left:100%;top:100%;cursor:nwse-resize}
+.crop-ne{left:100%;top:0;cursor:nesw-resize}.crop-sw{left:0;top:100%;cursor:nesw-resize}
+.img-box.cropping .img-h,.img-box.cropping .img-tools,.img-box.cropped .img-h-s{display:none}
+.img-box.cropping .img-size{opacity:1;top:auto;bottom:10px;right:50%;transform:translateX(50%);white-space:nowrap}
 .img-h{position:absolute;opacity:0;transition:opacity .2s;z-index:1}
 .img-box:hover .img-h,.img-wrap.selected .img-h,.img-box.resizing .img-h{opacity:1}
 .img-h-e,.img-h-w{top:50%;width:6px;height:38px;margin-top:-19px;border-radius:4px;background:rgba(255,255,255,.85);cursor:ew-resize;box-shadow:0 0 8px rgba(0,0,0,.6)}
@@ -275,7 +289,7 @@ textarea.title{display:block;resize:none;overflow:hidden;line-height:1.15;paddin
   .page { padding-top: 70px; padding-bottom: 60px; }
   .ProseMirror { min-height: 0; }
   .ProseMirror p.is-editor-empty:first-child::before { content: none; }
-  .img-wrap.selected img { box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+  .img-wrap.selected .img-frame { box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
 }
 
 /* ---------- 0.4 ---------- */
@@ -332,6 +346,8 @@ textarea.title{display:block;resize:none;overflow:hidden;line-height:1.15;paddin
 /* pictures beside text / in a row */
 .img-wrap.float-left{float:left;margin:6px 22px 12px 0;justify-content:flex-start}
 .img-wrap.float-right{float:right;margin:6px 0 12px 22px;justify-content:flex-end}
+/* in a narrow window a picture beside text never takes more than half the page, so the text keeps room */
+.img-wrap.float-left,.img-wrap.float-right{max-width:50%}
 .ProseMirror::after{content:'';display:block;clear:both}
 .ProseMirror h1,.ProseMirror h2,.ProseMirror table,.ProseMirror .fold,.ProseMirror hr{clear:both}
 .img-tools{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:1px;padding:4px;border-radius:11px;
@@ -381,7 +397,7 @@ body.note-dragging,body.note-dragging *{cursor:grabbing!important;user-select:no
 /* 0.5: sidebar + Universe buttons shrink as you zoom in (see setZoom) */
 .side,.grip,.font-pick,.uni-ui{zoom:var(--ui-zoom,1)}
 /* 0.5: Universe buttons are quiet icons (pen = back to writing, globe = center) */
-.uni-ui{padding:4px;gap:2px;opacity:.45;transition:opacity .3s;background:rgba(255,255,255,.025)}
+.uni-ui{top:calc(46px / (var(--ui-zoom,1) * var(--app-zoom,1)));padding:4px;gap:2px;opacity:.45;transition:opacity .3s;background:rgba(255,255,255,.025)}
 .uni-ui:hover{opacity:1}
 .uni-ui button{padding:7px 9px;display:flex;align-items:center;justify-content:center}
 .uni-ui svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}

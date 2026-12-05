@@ -28,11 +28,8 @@ const TINTS = [[205, 222, 255], [255, 236, 214], [214, 198, 255], [196, 232, 255
 
 // note-star images (black background, drawn with 'lighter' so black = transparent)
 const load = (f) => Object.assign(new Image(), { src: new URL(`./stars/${f}.png`, import.meta.url).href });
-const STARS = {
-  big: [load('big-0'), load('big-1')],
-  medium: [load('medium-0'), load('medium-1'), load('medium-2'), load('medium-3')],
-  small: load('small'),
-};
+// every star is the same supernova ring, only smaller; each note gets its own image + turn
+const STARS = [load('big-0'), load('big-1')];
 
 export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
   const g = sky.getContext('2d');
@@ -113,18 +110,10 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
   }
 
   /* ---------- note stars: telescope-style sprites (generated images, drawn additively) ---------- */
-  // big = a star inside a supernova-like ring of gas, medium = a star with a soft coloured halo,
-  // small = one of 36 tiny coloured points (one atlas, 9 x 4 cells). Each note keeps its own variant.
-  // S = half the drawn size at zoom 1, in CSS px.
-  const S = { small: 19, medium: 36, big: 82 };
-  function sprite(size, v) {
-    if (size === 'small') {
-      const k = v % 36, cell = STARS.small.naturalWidth / 9;
-      return { img: STARS.small, sx: (k % 9) * cell, sy: Math.floor(k / 9) * cell, sw: cell, sh: cell, S: S.small };
-    }
-    const img = STARS[size][v % STARS[size].length];
-    return { img, sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight, S: S[size] };
-  }
+  // every size is a star inside a supernova-like ring of gas; small and medium are just smaller.
+  // Each note keeps its own image and rotation. S = half the drawn size at zoom 1, in CSS px.
+  const S = { small: 34, medium: 50, big: 68 };
+  const sprite = (size, v) => ({ img: STARS[v % STARS.length], S: S[size], rot: ((v >>> 3) % 360) * Math.PI / 180 });
 
   function setData(notes, manualSizes, parentMap = {}) {
     manual = manualSizes || {};
@@ -207,17 +196,19 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
       g.strokeStyle = gr; g.lineWidth = on ? 1 : 0.7; g.beginPath(); g.moveTo(A.x, A.y); g.lineTo(B.x, B.y); g.stroke();
     });
     // stars
-    // zoomed far out, small stars shrink to specks while big ones hold their size, so you can tell them apart
-    const zbase = Math.min(1.8, Math.pow(cam.z, 0.7)), ZMIN = { small: 0.42, medium: 0.56, big: 0.72 };
+    // zoomed far out, smaller stars shrink a little more than big ones, so you can still tell them apart
+    const zbase = Math.min(1.8, Math.pow(cam.z, 0.7)), ZMIN = { small: 0.5, medium: 0.56, big: 0.62 };
     const zs = Math.max(0.5, zbase);
     N.forEach((s, i) => {
       const sz = sizeOf(i), p = toS(s.x, s.y), sp = sprite(sz, s.v);
       if (!sp.img.complete || !sp.img.naturalWidth) return;
       // a little life: slow shimmer, and the big ones breathe very gently
-      const tw = 0.84 + 0.16 * Math.sin(t * 1.3 + s.ph), breath = sz === 'big' ? 1 + 0.02 * Math.sin(t * 0.5 + s.ph) : 1;
+      const tw = 0.84 + 0.16 * Math.sin(t * 1.3 + s.ph), breath = 1 + 0.02 * Math.sin(t * 0.5 + s.ph);
       const hot = i === hover || i === hd, half = sp.S * breath * Math.max(ZMIN[sz], zbase) * (hot ? 1.12 : 1);
       g.globalAlpha = Math.min(1, tw * (hot ? 1.15 : 1));
-      g.drawImage(sp.img, sp.sx, sp.sy, sp.sw, sp.sh, p.x - half, p.y - half, half * 2, half * 2);
+      g.save(); g.translate(p.x, p.y); g.rotate(sp.rot);
+      g.drawImage(sp.img, -half, -half, half * 2, half * 2);
+      g.restore();
     });
     g.globalAlpha = 1;
     // dropping a star onto another: a ring shows they'll connect
@@ -232,8 +223,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
       const p = toS(s.x, s.y);
       g.font = `${on ? 500 : 400} ${big ? 13 : 11.5}px Inter`; g.textAlign = 'center';
       g.fillStyle = `rgba(255,255,255,${on ? 0.95 : big ? 0.55 : 0.4})`;
-      // big stars: the name sits just below the ring of gas, not on top of it
-      const below = sizeOf(i) === 'big' ? S.big * 0.74 * Math.max(ZMIN.big, zbase) + 8 : rad(i) * 2.2 * Math.sqrt(cam.z);
+      // the name sits just below the ring of gas, not on top of it
+      const sz = sizeOf(i), below = S[sz] * 0.74 * Math.max(ZMIN[sz], zbase) + 8;
       g.fillText(s.n, p.x, p.y + below + 16);
     });
     if (hd >= 0 && hover >= 0 && hover !== hd) {

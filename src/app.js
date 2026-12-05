@@ -7,7 +7,7 @@ import { Editor, Extension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Markdown } from 'tiptap-markdown';
-import { Plugin } from '@tiptap/pm/state';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { createUniverse } from './universe.js';
 import { mockApi } from './mock.js';
@@ -35,6 +35,10 @@ const noteExists = (n) => notes.some((x) => x.name.toLowerCase() === n.trim().to
 
 /* ---------- editor ---------- */
 const LINK_RE = /\[\[([^\]\n]+)\]\]/g;
+// [[ ]] only show when you move into a link with the keyboard; clicking one keeps the clean glowing look
+let viaKeys = false;
+addEventListener('keydown', (e) => { if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) viaKeys = true; }, true);
+addEventListener('mousedown', () => { viaKeys = false; }, true);
 
 const WikiLinks = Extension.create({
   name: 'wikiLinks',
@@ -49,8 +53,8 @@ const WikiLinks = Extension.create({
             for (const m of node.text.matchAll(LINK_RE)) {
               const name = m[1].split(/[|#]/)[0].trim();
               const a = pos + m.index, b = a + m[0].length;
-              // brackets hide unless the cursor is inside the link
-              const br = 'wl-br' + (sFrom <= b && sTo >= a ? ' editing' : '');
+              // brackets hide unless the cursor was moved into the link with the keyboard
+              const br = 'wl-br' + (viaKeys && sFrom <= b && sTo >= a ? ' editing' : '');
               decos.push(Decoration.inline(a, a + 2, { class: br }));
               decos.push(Decoration.inline(a + 2, b - 2, {
                 class: 'wikilink' + (noteExists(name) ? '' : ' missing'), 'data-name': name,
@@ -61,6 +65,22 @@ const WikiLinks = Extension.create({
           return DecorationSet.create(state.doc, decos);
         },
       },
+    })];
+  },
+});
+
+// room under drawings (see makeRoom)
+const inkRoomKey = new PluginKey('inkRoom');
+const InkRoom = Extension.create({
+  name: 'inkRoom',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: inkRoomKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply: (tr, set) => tr.getMeta(inkRoomKey) || set.map(tr.mapping, tr.doc),
+      },
+      props: { decorations: (state) => inkRoomKey.getState(state) },
     })];
   },
 });
@@ -86,7 +106,7 @@ const editor = new Editor({
     Markdown.configure({ html: true, linkify: false, breaks: false }),
     TextStyle, FontFamily, createImageExtension(api, { flash: (m) => flash(m) }),
     Highlight, Fold, ...tableExtensions, TableInk,
-    WikiLinks, Shortcuts, WordKeys, WordBackspace, ClickToWrite,
+    WikiLinks, InkRoom, Shortcuts, WordKeys, WordBackspace, ClickToWrite,
   ],
   editorProps: {
     handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e),
@@ -137,15 +157,25 @@ var fonts = createFonts({
 
 /* ---------- drawing (Ctrl+D) ---------- */
 // every top-level line/picture/table with where it starts on the page, so drawings can stay pinned to it
+// (empty = a blank line; room = space added above it so a drawing doesn't sit on it)
 function blockTops() {
   const sr = $('scroll').getBoundingClientRect(), st = $('scroll').scrollTop, out = [];
-  editor.state.doc.forEach((node, offset) => {
+  editor.state.doc.forEach((node, offset, i) => {
     const dom = editor.view.nodeDOM(offset);
-    if (dom?.getBoundingClientRect) out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: dom.getBoundingClientRect().top - sr.top + st });
+    if (!dom?.getBoundingClientRect) return;
+    const r = dom.getBoundingClientRect();
+    out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: r.top - sr.top + st, bottom: r.bottom - sr.top + st,
+      empty: node.type.name === 'paragraph' && !node.childCount, room: parseFloat(dom.style.paddingTop) || 0, i });
   });
   return out;
 }
-const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m), blocks: blockTops,
+// push the line with doc index i down by px (a node decoration, so it never touches the saved text)
+function makeRoom(room) {
+  const decos = [];
+  editor.state.doc.forEach((node, offset, i) => { const px = room.get(i); if (px) decos.push(Decoration.node(offset, offset + node.nodeSize, { style: `padding-top:${px}px` })); });
+  editor.view.dispatch(editor.state.tr.setMeta(inkRoomKey, DecorationSet.create(editor.state.doc, decos)).setMeta('addToHistory', false));
+}
+const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m), blocks: blockTops, makeRoom,
   ready: () => [...editor.view.dom.querySelectorAll('img')].every((i) => i.complete) });
 let inkRaf = 0;
 const relayoutInk = () => { if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; draw.relayout(); }); };
@@ -749,6 +779,7 @@ function setZoom(z, quiet) {
   // the sidebar and the Universe buttons go the other way: smaller as the text zooms in, bigger as it zooms out
   // (on screen they end up at z^-0.6 of their normal size: 66% at 200% zoom, 124% at 70%)
   document.documentElement.style.setProperty('--ui-zoom', (Math.pow(z, -0.6) / z).toFixed(3));
+  document.documentElement.style.setProperty('--app-zoom', z); // the window-drag strip keeps its real size
   if (!quiet) flash('Zoom ' + Math.round(z * 100) + '%');
 }
 setZoom(prefs.zoom || 1, true);

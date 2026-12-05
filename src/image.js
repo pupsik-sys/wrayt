@@ -22,6 +22,12 @@ export function createImageExtension(api, { flash } = {}) {
       });
       return {
         ...this.parent?.(), width: num('width'), height: num('height'),
+        // crop: "x y w h" as fractions of the picture (what's left after cropping)
+        crop: {
+          default: null,
+          parseHTML: (el) => { const c = (el.getAttribute('data-crop') || '').trim().split(/\s+/).map(Number); return c.length === 4 && c.every((n) => n >= 0 && n <= 1) && c[2] > 0 && c[3] > 0 ? c.join(' ') : null; },
+          renderHTML: (a) => (a.crop ? { 'data-crop': a.crop } : {}),
+        },
         float: {
           default: null,
           parseHTML: (el) => (['left', 'right'].includes(el.getAttribute('data-float')) ? el.getAttribute('data-float') : null),
@@ -34,9 +40,9 @@ export function createImageExtension(api, { flash } = {}) {
       return {
         markdown: {
           serialize(state, node) {
-            const { src, alt, width, height, float } = node.attrs;
+            const { src, alt, width, height, float, crop } = node.attrs;
             const q = (s) => String(s).replace(/"/g, '&quot;');
-            state.write(`<img src="${q(src)}"${alt ? ` alt="${q(alt)}"` : ''}${width ? ` width="${width}"` : ''}${height ? ` height="${height}"` : ''}${float ? ` data-float="${float}"` : ''}>`);
+            state.write(`<img src="${q(src)}"${alt ? ` alt="${q(alt)}"` : ''}${width ? ` width="${width}"` : ''}${height ? ` height="${height}"` : ''}${float ? ` data-float="${float}"` : ''}${crop ? ` data-crop="${crop}"` : ''}>`);
             state.closeBlock(node);
           },
           parse: {},
@@ -51,9 +57,13 @@ export function createImageExtension(api, { flash } = {}) {
         wrap.className = 'img-wrap';
         const box = document.createElement('div');
         box.className = 'img-box';
+        // the frame clips the picture (rounded corners, and cropping)
+        const frame = document.createElement('div');
+        frame.className = 'img-frame';
         const img = document.createElement('img');
         img.draggable = false;
-        box.append(img);
+        frame.append(img);
+        box.append(frame);
         for (const h of ['e', 's', 'se', 'sw', 'w']) {
           const d = document.createElement('i');
           d.className = 'img-h img-h-' + h; d.dataset.h = h;
@@ -73,15 +83,32 @@ export function createImageExtension(api, { flash } = {}) {
           const pos = getPos();
           if (typeof pos === 'number') editor.view.dispatch(editor.view.state.tr.setNodeMarkup(pos, undefined, { ...attrs, ...patch }));
         };
+        const cropOf = (a) => (a.crop ? a.crop.split(' ').map(Number) : null);
+        let cropping = null;
+
         function paint() {
-          img.src = isLocal(attrs.src) ? api.imageUrl(attrs.src) : attrs.src;
+          if (cropping) return;
+          const src = isLocal(attrs.src) ? api.imageUrl(attrs.src) : attrs.src;
+          if (img.getAttribute('src') !== src) img.src = src;
           img.alt = attrs.alt || '';
           box.style.width = attrs.width ? attrs.width + 'px' : '';
-          img.style.height = attrs.height ? attrs.height + 'px' : '';
+          const c = cropOf(attrs), nw = img.naturalWidth, nh = img.naturalHeight;
+          box.classList.toggle('cropped', !!c);
+          if (c && nw && nh) {
+            // show only the cropped part: the picture is scaled up and shifted inside the frame
+            const [x, y, w, h] = c;
+            frame.style.aspectRatio = `${w * nw} / ${h * nh}`;
+            Object.assign(img.style, { width: 100 / w + '%', maxWidth: 'none', height: 'auto', marginLeft: -(x / w) * 100 + '%', marginTop: -((y * nh) / (w * nw)) * 100 + '%' });
+          } else {
+            // stretched pictures keep their shape when the window gets narrower (aspect ratio, not a fixed height)
+            frame.style.aspectRatio = attrs.width && attrs.height ? `${attrs.width} / ${attrs.height}` : '';
+            Object.assign(img.style, { width: '', maxWidth: '', height: attrs.width && attrs.height ? '100%' : '', marginLeft: '', marginTop: '' });
+          }
           wrap.classList.toggle('float-left', attrs.float === 'left');
           wrap.classList.toggle('float-right', attrs.float === 'right');
           tools.querySelectorAll('[data-place]').forEach((b) => b.classList.toggle('on', (b.dataset.place || null) === attrs.float));
         }
+        img.addEventListener('load', paint); // a crop needs the picture's real size
         paint();
 
         tools.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -100,10 +127,10 @@ export function createImageExtension(api, { flash } = {}) {
 
         box.addEventListener('pointerdown', (e) => {
           const h = e.target.dataset?.h;
-          if (!h || !editor.isEditable) return;
+          if (!h || !editor.isEditable || cropping) return;
           e.preventDefault(); e.stopPropagation();
           const startX = e.clientX, startY = e.clientY;
-          const w0 = img.offsetWidth, h0 = img.offsetHeight, ratio = h0 / w0;
+          const w0 = frame.offsetWidth, h0 = frame.offsetHeight, ratio = h0 / w0;
           const maxW = editor.view.dom.clientWidth;
           const k = attrs.float ? 1 : 2; // centred → both sides grow
           let w = w0, hh = attrs.height ? h0 : null;
@@ -115,8 +142,8 @@ export function createImageExtension(api, { flash } = {}) {
             else if (h === 's') { hh = Math.max(MIN, h0 + dy); w = w0; }
             else { w = Math.max(MIN, Math.min(maxW, w0 + dx)); hh = attrs.height ? Math.round(w * ratio) : null; }
             box.style.width = w + 'px';
-            if (hh) img.style.height = hh + 'px';
-            size.textContent = `${Math.round(w)} × ${Math.round(hh || img.offsetHeight)}`;
+            if (hh) { frame.style.aspectRatio = `${w} / ${hh}`; img.style.height = '100%'; }
+            size.textContent = `${Math.round(w)} × ${Math.round(hh || frame.offsetHeight)}`;
           };
           const up = () => {
             removeEventListener('pointermove', move); removeEventListener('pointerup', up);
@@ -126,8 +153,77 @@ export function createImageExtension(api, { flash } = {}) {
           addEventListener('pointermove', move); addEventListener('pointerup', up);
         });
 
-        // double-click resets to natural size
-        img.addEventListener('dblclick', () => set({ width: null, height: null }));
+        /* ---- crop: double-click the picture, drag the edges, Enter (or click elsewhere) to keep it ---- */
+        function startCrop() {
+          if (cropping || !editor.isEditable || !img.naturalWidth) return;
+          const [x, y, w, h] = cropOf(attrs) || [0, 0, 1, 1];
+          const shown = frame.offsetWidth, colW = editor.view.dom.clientWidth;
+          // the whole picture at the same scale (or as wide as the page allows) while you crop
+          box.style.width = Math.min(colW, shown / w) + 'px';
+          frame.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+          Object.assign(img.style, { width: '100%', maxWidth: '', height: 'auto', marginLeft: '', marginTop: '' });
+          const rect = document.createElement('div');
+          rect.className = 'crop-rect';
+          for (const d of ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']) { const i = document.createElement('i'); i.dataset.c = d; i.className = 'crop-h crop-' + d; rect.append(i); }
+          // the dimming sits inside the (clipped) frame; the outline and handles sit above it, unclipped
+          const dim = document.createElement('div');
+          dim.className = 'crop-dim';
+          frame.append(dim); box.append(rect);
+          box.classList.add('cropping');
+          size.textContent = 'Enter to crop · Esc to cancel · R to reset';
+          cropping = { r: [x, y, w, h], scale: shown / w, rect, dim };
+          draw();
+          addEventListener('keydown', onKey, true);
+          addEventListener('pointerdown', onOutside, true);
+        }
+        function draw() {
+          const [x, y, w, h] = cropping.r;
+          for (const el of [cropping.rect, cropping.dim]) Object.assign(el.style, { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' });
+        }
+        function endCrop(keep) {
+          if (!cropping) return;
+          const { r, scale, rect, dim } = cropping;
+          removeEventListener('keydown', onKey, true);
+          removeEventListener('pointerdown', onOutside, true);
+          rect.remove(); dim.remove(); box.classList.remove('cropping'); size.textContent = '';
+          cropping = null;
+          if (!keep) return paint();
+          const full = r[0] < 0.002 && r[1] < 0.002 && r[2] > 0.996 && r[3] > 0.996;
+          if (full && !attrs.crop) return paint(); // nothing cropped: leave the picture as it was
+          // the picture keeps its scale, so cropping makes it smaller
+          const width = Math.max(MIN, Math.min(editor.view.dom.clientWidth, Math.round(scale * (full ? 1 : r[2]))));
+          set({ crop: full ? null : r.map((n) => +n.toFixed(4)).join(' '), width, height: null });
+        }
+        function onKey(e) {
+          if (!cropping) return;
+          e.preventDefault(); e.stopPropagation(); // nothing reaches the text while cropping
+          if (e.key === 'Enter') endCrop(true);
+          else if (e.key === 'Escape') endCrop(false);
+          else if (e.key.toLowerCase() === 'r') { cropping.r = [0, 0, 1, 1]; draw(); }
+        }
+        function onOutside(e) { if (cropping && !box.contains(e.target)) endCrop(true); }
+        box.addEventListener('pointerdown', (e) => {
+          if (!cropping) return;
+          e.preventDefault(); e.stopPropagation();
+          const c = e.target.dataset?.c || (e.target === cropping.rect ? 'move' : null);
+          if (!c) return;
+          const W = frame.offsetWidth, H = frame.offsetHeight, sx = e.clientX, sy = e.clientY, r0 = cropping.r.slice(), M = 0.04;
+          const move = (ev) => {
+            const dx = (ev.clientX - sx) / W, dy = (ev.clientY - sy) / H;
+            let [x, y, w, h] = r0;
+            if (c === 'move') { x = Math.min(1 - w, Math.max(0, x + dx)); y = Math.min(1 - h, Math.max(0, y + dy)); }
+            else {
+              if (c.includes('w')) { const nx = Math.min(x + w - M, Math.max(0, x + dx)); w += x - nx; x = nx; }
+              if (c.includes('e')) w = Math.min(1 - x, Math.max(M, w + dx));
+              if (c.includes('n')) { const ny = Math.min(y + h - M, Math.max(0, y + dy)); h += y - ny; y = ny; }
+              if (c.includes('s')) h = Math.min(1 - y, Math.max(M, h + dy));
+            }
+            cropping.r = [x, y, w, h]; draw();
+          };
+          const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+          addEventListener('pointermove', move); addEventListener('pointerup', up);
+        });
+        img.addEventListener('dblclick', (e) => { e.preventDefault(); startCrop(); });
 
         return {
           dom: wrap,
@@ -137,8 +233,9 @@ export function createImageExtension(api, { flash } = {}) {
           },
           selectNode() { wrap.classList.add('selected'); },
           deselectNode() { wrap.classList.remove('selected'); },
-          stopEvent: (e) => !!e.target.dataset?.h || !!e.target.closest?.('.img-tools'),
+          stopEvent: (e) => !!cropping || !!e.target.dataset?.h || !!e.target.closest?.('.img-tools'),
           ignoreMutation: () => true,
+          destroy() { endCrop(false); },
         };
       };
     },
