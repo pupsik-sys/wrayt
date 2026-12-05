@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; img-src 'self' data: blob: vault:; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self' https://api.fontsource.org https://cdn.jsdelivr.net">
+<title>wrayt</title>
+</head>
+<body>
+  <div class="dragbar"></div>
+
+  <!-- first launch -->
+  <div id="welcome" class="welcome hidden">
+    <div class="welcome-card glass">
+      <div class="logo">wrayt</div>
+      <p>Pick a folder for your notes. Everything stays on your PC as plain .md files.</p>
+      <button id="pickVault" class="btn">Choose vault folder</button>
+    </div>
+  </div>
+
+  <!-- sidebar -->
+  <div class="edge" id="edge"></div>
+  <div class="grip glass" id="grip"><i></i><i></i><i></i></div>
+  <aside class="side glass" id="side">
+    <div class="brand">wrayt <span id="vaultName"></span></div>
+    <input id="search" class="search" placeholder="Search" spellcheck="false">
+    <div class="label">Notes</div>
+    <div id="dropTop" class="drop-zone">↑ Drop here to move out</div>
+    <div id="notes" class="notes"></div>
+    <div class="item muted" id="newNote">+ New note</div>
+    <div class="label">View</div>
+    <div class="item" id="openUni">✦ Universe</div>
+    <div class="item" id="openFonts">Aa Fonts</div>
+    <div class="item" id="exportPdf">⤓ Export as PDF</div>
+    <div class="item" id="openSettings">⚙ Settings</div>
+  </aside>
+
+  <!-- writing page -->
+  <div class="scroll" id="scroll">
+    <main class="page">
+      <textarea id="title" class="title" rows="1" spellcheck="false" placeholder="Untitled"></textarea>
+      <div id="editor"></div>
+    </main>
+  </div>
+
+  <!-- format toolbar (shows near the top or when text is selected) -->
+  <div id="fmtBar" class="fmt-bar glass">
+    <div class="fmt-dots"><i></i><i></i><i></i></div>
+    <div class="fmt-tools">
+    <button id="fontBtn" class="font-btn" title="Font"><span id="fontName">Inter</span> ▾</button>
+    <span class="sep"></span>
+    <button data-fmt="h1" title="Heading 1 (Ctrl+Shift+1)">H1</button>
+    <button data-fmt="h2" title="Heading 2 (Ctrl+Shift+2)">H2</button>
+    <button data-fmt="h3" title="Heading 3 (Ctrl+Shift+3)">H3</button>
+    <span class="sep"></span>
+    <button data-fmt="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button data-fmt="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    </div>
+  </div>
+
+  <div id="fontPick" class="font-pick glass hidden">
+    <div class="fp-hint" id="fpHint"></div>
+    <div id="fpList" class="fp-list"></div>
+    <div class="fp-actions">
+      <button id="getFonts">＋ Get fonts</button>
+      <button id="uploadFonts">Upload file</button>
+    </div>
+  </div>
+
+  <div id="settings" class="library-wrap hidden">
+    <div class="settings glass">
+      <div class="lib-head">
+        <div class="lib-title">Settings</div>
+        <button id="setClose" class="lib-close">✕</button>
+      </div>
+      <div class="set-tabs"><button data-tab="general" class="on">General</button><button data-tab="controls">Controls</button></div>
+      <div class="set-body" data-pane="general">
+      <div class="set-row">
+        <div><div class="set-name">Spell check</div><div class="set-sub">Red underlines under misspelled words</div></div>
+        <button id="tglSpell" class="toggle" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
+        <div><div class="set-name">Fullscreen</div><div class="set-sub">Hide the Windows taskbar · F11</div></div>
+        <button id="tglFull" class="toggle" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
+        <div><div class="set-name">Vault</div><div class="set-sub" id="setVault"></div></div>
+        <button id="changeVault" class="set-btn">Change…</button>
+      </div>
+      </div>
+      <div class="set-body hidden" data-pane="controls">
+        <div class="kb-group">Writing</div>
+        <div class="kb-row"><span>Heading 1 / 2 / 3</span><span class="kb"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd><span class="kb-sep">/</span><kbd>2</kbd><span class="kb-sep">/</span><kbd>3</kbd></span></div>
+        <div class="kb-row"><span>Normal text</span><span class="kb"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>0</kbd></span></div>
+        <div class="kb-row"><span>Bold</span><span class="kb"><kbd>Ctrl</kbd><kbd>B</kbd></span></div>
+        <div class="kb-row"><span>Italic</span><span class="kb"><kbd>Ctrl</kbd><kbd>I</kbd></span></div>
+        <div class="kb-row"><span>Line break in the same paragraph</span><span class="kb"><kbd>Shift</kbd><kbd>Enter</kbd></span></div>
+        <div class="kb-row"><span>Link a note</span><span class="kb"><kbd>[[</kbd></span></div>
+        <div class="kb-row"><span>Link & open the note</span><span class="kb"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
+        <div class="kb-row"><span>Paste image</span><span class="kb"><kbd>Ctrl</kbd><kbd>V</kbd></span></div>
+        <div class="kb-group">Notes</div>
+        <div class="kb-row"><span>New note</span><span class="kb"><kbd>Ctrl</kbd><kbd>N</kbd></span></div>
+        <div class="kb-row"><span>Search notes</span><span class="kb"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+        <div class="kb-row"><span>Export as PDF</span><span class="kb"><kbd>Ctrl</kbd><kbd>P</kbd></span></div>
+        <div class="kb-row"><span>Make a subnote</span><span class="kb"><em>Drag onto a note</em></span></div>
+        <div class="kb-group">Views</div>
+        <div class="kb-row"><span>Universe</span><span class="kb"><kbd>Ctrl</kbd><kbd>G</kbd></span></div>
+        <div class="kb-row"><span>Back to writing</span><span class="kb"><kbd>Esc</kbd></span></div>
+        <div class="kb-row"><span>Zoom in / out</span><span class="kb"><kbd>Ctrl</kbd><kbd>+</kbd><span class="kb-sep">/</span><kbd>-</kbd></span></div>
+        <div class="kb-row"><span>Reset zoom</span><span class="kb"><kbd>Ctrl</kbd><kbd>0</kbd></span></div>
+        <div class="kb-row"><span>Fullscreen</span><span class="kb"><kbd>F11</kbd></span></div>
+        <div class="kb-row"><span>Settings</span><span class="kb"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
+        <div class="kb-group">Drawing</div>
+        <div class="kb-row"><span>Draw on / off</span><span class="kb"><kbd>Ctrl</kbd><kbd>D</kbd></span></div>
+        <div class="kb-row"><span>Pen / Eraser</span><span class="kb"><kbd>P</kbd><span class="kb-sep">/</span><kbd>E</kbd></span></div>
+        <div class="kb-row"><span>Thin / Medium / Thick</span><span class="kb"><kbd>1</kbd><span class="kb-sep">/</span><kbd>2</kbd><span class="kb-sep">/</span><kbd>3</kbd></span></div>
+        <div class="kb-row"><span>Undo</span><span class="kb"><kbd>Ctrl</kbd><kbd>Z</kbd></span></div>
+        <div class="kb-row"><span>Done</span><span class="kb"><kbd>Esc</kbd></span></div>
+        <div class="kb-group">Universe</div>
+        <div class="kb-row"><span>Connect two notes</span><span class="kb"><em>Drag star → star</em></span></div>
+        <div class="kb-row"><span>Star size</span><span class="kb"><em>Right-click a star</em></span></div>
+        <div class="kb-row"><span>Zoom / Move</span><span class="kb"><em>Scroll / Drag</em></span></div>
+      </div>
+      <div class="set-foot" id="setVersion"></div>
+    </div>
+  </div>
+
+  <div id="library" class="library-wrap hidden">
+    <div class="library glass">
+      <div class="lib-head">
+        <div class="lib-title">Font library <span>free &amp; open source</span></div>
+        <button id="libClose" class="lib-close">✕</button>
+      </div>
+      <input id="libSearch" class="search lib-search" placeholder="Search fonts" spellcheck="false">
+      <div id="libCats" class="lib-cats"></div>
+      <div id="libList" class="lib-list"></div>
+    </div>
+  </div>
+
+  <button id="setBtn" class="set-fab glass" title="Settings (Ctrl+,)">⚙</button>
+  <button id="drawBtn" class="draw-btn glass" title="Draw (Ctrl+D)">✎</button>
+  <div id="drawBar" class="draw-bar glass">
+    <button data-tool="pen" title="Pen (P)">✎ Pen</button>
+    <button data-tool="eraser" title="Eraser (E)">◌ Eraser</button>
+    <span class="sep"></span>
+    <button data-size="0" title="Thin (1)"><i style="width:4px;height:4px"></i></button>
+    <button data-size="1" title="Medium (2)"><i style="width:7px;height:7px"></i></button>
+    <button data-size="2" title="Thick (3)"><i style="width:11px;height:11px"></i></button>
+    <span class="sep"></span>
+    <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-act="clear" title="Clear page">Clear</button>
+    <button data-act="done" class="done" title="Done (Esc)">Done</button>
+  </div>
+
+  <div id="linkPop" class="pop glass hidden"></div>
+  <div id="ctx" class="pop glass hidden"></div>
+  <div id="status" class="status"></div>
+
+  <!-- universe -->
+  <div id="uni">
+    <canvas id="sky"></canvas>
+    <div class="uni-ui glass"><button id="backBtn">← Write</button><button id="fitBtn">Center</button></div>
+    <div class="uni-tip glass">Drag star → star to connect · Right-click to size · Click to open · Scroll to zoom</div>
+  </div>
+
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>

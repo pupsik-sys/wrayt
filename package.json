@@ -1,0 +1,66 @@
+{
+  "name": "wrayt",
+  "productName": "wrayt",
+  "version": "0.3.0",
+  "description": "A minimal writing app",
+  "author": "wrayt",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "dist": "vite build && electron-builder --win --publish never",
+    "release": "node scripts/release.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "^5.0.0",
+    "@tiptap/core": "^2.10.0",
+    "@tiptap/extension-font-family": "^2.27.3",
+    "@tiptap/extension-image": "^2.27.3",
+    "@tiptap/extension-placeholder": "^2.10.0",
+    "@tiptap/extension-text-style": "^2.27.3",
+    "@tiptap/pm": "^2.10.0",
+    "@tiptap/starter-kit": "^2.10.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "tiptap-markdown": "^0.8.10",
+    "vite": "^6.0.0"
+  },
+  "build": {
+    "appId": "app.simpl.writer",
+    "productName": "wrayt",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "wrayt",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "pupsik-sys",
+        "repo": "simpl-releases",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

@@ -1,0 +1,245 @@
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session } = require('electron');
+const path = require('path');
+const fs = require('fs/promises');
+const { pathToFileURL } = require('url');
+
+// every IPC call must come from our own page (main frame, loaded from the app's files)
+const ownPage = (e) => (e.senderFrame?.url || '').startsWith('file://') && e.senderFrame === e.sender.mainFrame;
+const _handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (ch, fn) => _handle(ch, (e, ...a) => { if (!ownPage(e)) throw new Error('Blocked'); return fn(e, ...a); });
+
+// vault://v/<relative path> serves files (images) from inside the vault only
+protocol.registerSchemesAsPrivileged([{ scheme: 'vault', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+const configFile = () => path.join(app.getPath('userData'), 'config.json');
+
+// The app was called "simpl" before. On the first start as wrayt, bring the old
+// app data along (vault location, fullscreen, zoom, spell check, font catalogue).
+// The app ID stays app.simpl.writer so the update installs over the old app.
+(function migrateFromSimpl() {
+  const fss = require('fs');
+  const now = app.getPath('userData');
+  const old = path.join(app.getPath('appData'), 'simpl');
+  if (fss.existsSync(path.join(now, 'config.json')) || !fss.existsSync(path.join(old, 'config.json'))) return;
+  const skip = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Crashpad', 'blob_storage', 'Shared Dictionary']);
+  try { fss.mkdirSync(now, { recursive: true }); fss.copyFileSync(path.join(old, 'config.json'), path.join(now, 'config.json')); } catch { return; }
+  for (const f of fss.readdirSync(old)) {
+    if (skip.has(f) || f.startsWith('Singleton') || f === 'lockfile') continue;
+    try { fss.cpSync(path.join(old, f), path.join(now, f), { recursive: true, force: false, errorOnExist: false }); } catch {}
+  }
+})();
+let vault = null;
+
+async function readJSON(file, fallback) {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return fallback; }
+}
+const writeJSON = (file, data) => fs.writeFile(file, JSON.stringify(data, null, 2));
+
+// keep every path inside the vault
+function inVault(name) {
+  const p = path.resolve(vault, name);
+  if (!vault || !p.startsWith(path.resolve(vault) + path.sep)) throw new Error('Path outside vault');
+  return p;
+}
+const safeName = (n) => String(n || 'Untitled').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/^\.+/, '').trim().slice(0, 150) || 'Untitled';
+// a note name the page sends must already be a clean name (no paths, no ':' streams, no '..')
+function noteName(n) {
+  if (typeof n !== 'string' || !n || n !== safeName(n)) throw new Error('Bad note name');
+  return n;
+}
+const MAX_NOTE = 20 * 1024 * 1024, MAX_IMG = 50 * 1024 * 1024;
+const settingsFile = () => path.join(vault, '.simpl', 'settings.json');
+
+async function setVault(dir) {
+  vault = dir;
+  await fs.mkdir(path.join(dir, '.simpl'), { recursive: true });
+  await writeJSON(configFile(), { ...(await readJSON(configFile(), {})), vault: dir });
+  return dir;
+}
+
+ipcMain.handle('vault:current', async () => {
+  const cfg = await readJSON(configFile(), {});
+  if (cfg.vault) { try { await fs.access(cfg.vault); return setVault(cfg.vault); } catch {} }
+  return null;
+});
+
+ipcMain.handle('vault:pick', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Choose or create your vault folder', properties: ['openDirectory', 'createDirectory'],
+  });
+  return r.canceled ? null : setVault(r.filePaths[0]);
+});
+
+ipcMain.handle('notes:list', async () => {
+  const files = await fs.readdir(vault, { withFileTypes: true });
+  const notes = [];
+  for (const f of files) {
+    if (!f.isFile() || !f.name.endsWith('.md')) continue;
+    const full = path.join(vault, f.name);
+    const [stat, text] = await Promise.all([fs.stat(full), fs.readFile(full, 'utf8')]);
+    notes.push({ name: f.name.slice(0, -3), mtime: stat.mtimeMs, text });
+  }
+  return notes.sort((a, b) => b.mtime - a.mtime);
+});
+
+ipcMain.handle('notes:read', (_, name) => fs.readFile(inVault(noteName(name) + '.md'), 'utf8'));
+ipcMain.handle('notes:write', (_, name, text) => {
+  if (typeof text !== 'string' || text.length > MAX_NOTE) throw new Error('Bad note text');
+  return fs.writeFile(inVault(noteName(name) + '.md'), text);
+});
+
+ipcMain.handle('notes:create', async (_, wanted) => {
+  const base = safeName(wanted);
+  let name = base, i = 2;
+  while (true) {
+    try { await fs.access(inVault(name + '.md')); name = `${base} ${i++}`; } catch { break; }
+  }
+  await fs.writeFile(inVault(name + '.md'), '');
+  return name;
+});
+
+ipcMain.handle('notes:rename', async (_, from, to) => {
+  noteName(from); to = safeName(to);
+  if (to === from) return from;
+  try { await fs.access(inVault(to + '.md')); return from; } catch {} // name taken → keep old
+  await fs.rename(inVault(from + '.md'), inVault(to + '.md'));
+  try { await fs.rename(drawingPath(from), drawingPath(to)); } catch {}
+  return to;
+});
+
+ipcMain.handle('notes:trash', async (_, name) => {
+  await shell.trashItem(inVault(noteName(name) + '.md')); // goes to Recycle Bin, recoverable
+  try { await shell.trashItem(drawingPath(name)); } catch {}
+});
+
+// drawings live in vault/drawings/<note>.svg
+const drawingPath = (name) => inVault(path.join('drawings', noteName(name) + '.svg'));
+ipcMain.handle('drawing:read', async (_, name) => { try { return await fs.readFile(drawingPath(name), 'utf8'); } catch { return null; } });
+ipcMain.handle('drawing:write', async (_, name, svg) => {
+  if (!svg) { try { await fs.unlink(drawingPath(name)); } catch {} return; }
+  if (typeof svg !== 'string' || svg.length > MAX_NOTE || !svg.startsWith('<svg')) throw new Error('Bad drawing');
+  await fs.mkdir(path.join(vault, 'drawings'), { recursive: true });
+  await fs.writeFile(drawingPath(name), svg);
+});
+
+require('./fonts')(() => vault);
+
+const IMG_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp' };
+ipcMain.handle('image:save', async (_, bytes, mime) => {
+  if (!(bytes instanceof Uint8Array) || bytes.length > MAX_IMG) throw new Error('Bad image');
+  const ext = IMG_EXT[mime] || 'png';
+  await fs.mkdir(path.join(vault, 'attachments'), { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  let rel, i = 0;
+  do { rel = `attachments/image-${stamp}${i ? '-' + i : ''}.${ext}`; i++; }
+  while (await fs.access(inVault(rel)).then(() => true, () => false));
+  await fs.writeFile(inVault(rel), Buffer.from(bytes));
+  return rel;
+});
+
+ipcMain.handle('settings:get', () => readJSON(settingsFile(), {}));
+ipcMain.handle('settings:set', (_, s) => {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('Bad settings');
+  return writeJSON(settingsFile(), s);
+});
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 700, minHeight: 500,
+    backgroundColor: '#000000',
+    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#000000', symbolColor: '#8a8a8a', height: 36 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false,
+      spellcheck: true, navigateOnDragDrop: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  // the page may never leave the app: no navigation, no popups, no embedded webviews
+  const appUrl = pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).toString();
+  win.webContents.on('will-navigate', (e, url) => { if (url !== appUrl) e.preventDefault(); });
+  win.webContents.on('will-redirect', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url); // real web links open in the normal browser
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  // F11 = real fullscreen (covers the taskbar); remembered for next start
+  readJSON(configFile(), {}).then((c) => { if (c.fullscreen) win.setFullScreen(true); });
+  const setFull = async (on) => {
+    win.setFullScreen(on);
+    const c = await readJSON(configFile(), {}); c.fullscreen = on; await writeJSON(configFile(), c);
+  };
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') { e.preventDefault(); setFull(!win.isFullScreen()); }
+  });
+  ipcMain.removeHandler('win:fullscreen');
+  ipcMain.handle('win:fullscreen', (_, on) => setFull(on ?? !win.isFullScreen()));
+  win.on('enter-full-screen', () => win.webContents.send('win:full', true));
+  win.on('leave-full-screen', () => win.webContents.send('win:full', false));
+  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  if (app.isPackaged) setupUpdates(win);
+}
+
+// Auto-update: checks GitHub Releases on start (and every 4 hours), downloads quietly,
+// then asks the page to show "Update ready — restart".
+function setupUpdates(win) {
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => win.webContents.send('update:ready', info.version));
+  autoUpdater.on('error', () => {}); // offline etc. → just try again later
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  win.webContents.once('did-finish-load', check);
+  setInterval(check, 4 * 60 * 60 * 1000);
+  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall());
+}
+ipcMain.handle('app:version', () => app.getVersion());
+
+// Export as PDF: one continuous black page, exactly as the note looks in wrayt
+let lastPdf = null;
+ipcMain.handle('pdf:export', async (e, name, widthPx, heightPx) => {
+  name = safeName(name);
+  const w = Math.max(300, Math.min(4000, Number(widthPx) || 900));
+  const h = Math.max(300, Math.min(19000, Number(heightPx) || 1200)); // PDF pages max out at 200 inches
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const r = process.env.SIMPL_PDF_OUT && !app.isPackaged ? { filePath: process.env.SIMPL_PDF_OUT } // dev-only test hook
+    : await dialog.showSaveDialog(win, {
+    title: 'Export as PDF',
+    defaultPath: path.join(app.getPath('documents'), name + '.pdf'),
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  const data = await e.sender.printToPDF({
+    printBackground: true,
+    pageSize: { width: w / 96, height: h / 96 },
+    margins: { marginType: 'none' },
+    preferCSSPageSize: false,
+  });
+  await fs.writeFile(r.filePath, data);
+  lastPdf = r.filePath;
+  return r.filePath;
+});
+ipcMain.handle('pdf:open', () => (lastPdf ? shell.openPath(lastPdf) : null));
+
+app.setAppUserModelId('app.simpl.writer'); // own taskbar group + icon instead of Electron's
+// only one wrayt at a time (two windows writing the same notes could overwrite each other)
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null); // our own shortcuts only (zoom etc.)
+  // no camera, microphone, location, notifications, etc.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  protocol.handle('vault', (req) => {
+    try {
+      const rel = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, '');
+      return net.fetch(pathToFileURL(inVault(rel)).toString());
+    } catch { return new Response('Not found', { status: 404 }); }
+  });
+  createWindow();
+});
+app.on('window-all-closed', () => app.quit());

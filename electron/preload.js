@@ -1,0 +1,32 @@
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
+const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+
+contextBridge.exposeInMainWorld('simpl', {
+  currentVault: call('vault:current'),
+  pickVault: call('vault:pick'),
+  list: call('notes:list'),
+  read: call('notes:read'),
+  write: call('notes:write'),
+  create: call('notes:create'),
+  rename: call('notes:rename'),
+  trash: call('notes:trash'),
+  readDrawing: call('drawing:read'),
+  writeDrawing: call('drawing:write'),
+  fontCatalog: call('fonts:catalog'),
+  installedFonts: call('fonts:installed'),
+  downloadFont: call('fonts:download'),
+  uploadFonts: call('fonts:upload'),
+  removeFont: call('fonts:remove'),
+  saveImage: call('image:save'),
+  imageUrl: (rel) => 'vault://v/' + rel.split('/').map(encodeURIComponent).join('/'),
+  onUpdateReady: (fn) => ipcRenderer.on('update:ready', (_, v) => fn(v)),
+  installUpdate: call('update:install'),
+  version: call('app:version'),
+  fullscreen: call('win:fullscreen'),
+  onFullscreen: (fn) => ipcRenderer.on('win:full', (_, v) => fn(v)),
+  setZoom: (z) => webFrame.setZoomFactor(z),
+  exportPdf: call('pdf:export'),
+  openPdf: call('pdf:open'),
+  getSettings: call('settings:get'),
+  setSettings: call('settings:set'),
+});

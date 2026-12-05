@@ -1,0 +1,47 @@
+// In-memory stand-in for the desktop file API, so the UI can be previewed in a plain browser.
+export function mockApi() {
+  const files = new Map(Object.entries({
+    'Field notes': '## Today\n\nMost good ideas start with [[curiosity]]. The rest is [[practice]].\n\nSee also [[reading list]] and [[the night sky]].',
+    curiosity: 'Questions worth keeping: [[open questions]], [[sketches]] and [[projects]].',
+    projects: 'In progress: [[habits]], [[writing]].',
+    writing: 'Drafts for [[essays]] and [[editing]].',
+    essays: 'List: [[essay ideas]], [[style]], [[rhythm]].',
+    practice: '', 'reading list': '[[the night sky]]', 'the night sky': '', 'open questions': '', sketches: '', habits: '[[morning pages]]',
+    editing: '', 'essay ideas': '', style: '', rhythm: '', 'morning pages': '',
+  }));
+  let settings = {};
+  const drawings = new Map();
+  let fonts = [];
+  const images = new Map();
+  return {
+    currentVault: async () => 'C:/demo vault',
+    pickVault: async () => 'C:/demo vault',
+    list: async () => [...files].map(([name, text], i) => ({ name, text, mtime: -i })),
+    read: async (n) => files.get(n) ?? '',
+    write: async (n, t) => void files.set(n, t),
+    create: async (n) => { let name = n, i = 2; while (files.has(name)) name = `${n} ${i++}`; files.set(name, ''); return name; },
+    rename: async (a, b) => { if (files.has(b)) return a; files.set(b, files.get(a)); files.delete(a); return b; },
+    trash: async (n) => void files.delete(n),
+    readDrawing: async (n) => drawings.get(n) ?? null,
+    writeDrawing: async (n, s) => void (s ? drawings.set(n, s) : drawings.delete(n)),
+    fontCatalog: async () => (await (await fetch('https://api.fontsource.org/v1/fonts')).json())
+      .filter((f) => f.category !== 'icons' && f.subsets.includes('latin')).map((f) => ({ id: f.id, family: f.family, category: f.category })),
+    installedFonts: async () => fonts,
+    downloadFont: async (id) => {
+      const info = await (await fetch('https://api.fontsource.org/v1/fonts/' + id)).json();
+      const files = [];
+      for (const style of ['normal', 'italic']) {
+        const url = info.variants['400']?.[style]?.latin?.url?.woff2;
+        if (url) files.push({ weight: '400', style, data: await (await fetch(url)).arrayBuffer() });
+      }
+      fonts.push({ family: info.family, source: 'library', files });
+      return info.family;
+    },
+    uploadFonts: async () => [],
+    removeFont: async (f) => { fonts = fonts.filter((x) => x.family !== f); },
+    saveImage: async (bytes, mime) => { const rel = `attachments/image-${images.size}.png`; images.set(rel, URL.createObjectURL(new Blob([bytes], { type: mime }))); return rel; },
+    imageUrl: (rel) => images.get(rel) || rel,
+    getSettings: async () => settings,
+    setSettings: async (s) => void (settings = s),
+  };
+}
