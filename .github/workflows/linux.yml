@@ -1,0 +1,38 @@
+# Builds the Linux app (AppImage + .deb, for Ubuntu and most other distros) on GitHub's Ubuntu machines,
+# because Linux packages can't be built on Windows.
+# Runs on every release tag (npm run release pushes one) and can be started by hand from the Actions tab.
+# With a RELEASES_TOKEN secret (a token that can write to pupsik-sys/simpl-releases) the files are added to
+# that version's release, and the AppImage auto-updates like the Windows app. Without it they're kept
+# as a downloadable artifact of the run.
+name: Linux build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - name: Build and publish to the release
+        if: ${{ env.GH_TOKEN != '' }}
+        run: npx electron-builder --linux --publish always
+      - name: Build only
+        if: ${{ env.GH_TOKEN == '' }}
+        run: npx electron-builder --linux --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wrayt-linux
+          path: |
+            release/*.AppImage
+            release/*.deb

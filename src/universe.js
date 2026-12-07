@@ -31,7 +31,9 @@ const load = (f) => Object.assign(new Image(), { src: new URL(`./stars/${f}.png`
 // every star is the same supernova ring, only smaller; each note gets its own image + turn
 const STARS = [load('big-0'), load('big-1')];
 
-export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
+export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elastic = () => true }) {
+  // elastic off: a star you drop stays exactly there (pinned), and dragging never tugs its neighbours
+  const pinned = new Set();
   const g = sky.getContext('2d');
   let N = [], links = [], manual = {};
   const pos = new Map(); // keep star positions between refreshes
@@ -150,19 +152,28 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
   const held = () => (drag && drag.type === 'star' && drag.moved ? drag.i : -1);
 
   function physics() {
-    const h = held();
+    const h = held(), el = elastic();
+    if (el) pinned.clear();
     for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
       if (i === h || j === h) continue; // the star in your hand can be dropped onto others
       const a = N[i], b = N[j]; const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
       const f = 2600 / (d * d); a.vx -= (dx / d) * f; a.vy -= (dy / d) * f; b.vx += (dx / d) * f; b.vy += (dy / d) * f;
     }
     links.forEach(({ a, b }) => {
+      if (!el && (a === h || b === h)) return; // not elastic: the star in your hand moves alone
       const A = N[a], B = N[b]; const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy) || 1;
       const k = a === h || b === h ? 0.012 : 0.004; // pulled along a bit harder by the star you're moving
       const f = (d - 110) * k; A.vx += (dx / d) * f; A.vy += (dy / d) * f; B.vx -= (dx / d) * f; B.vy -= (dy / d) * f;
     });
     N.forEach((s, i) => {
-      if (i === h) { const p = toW(mouse.x, mouse.y); s.x = p.x; s.y = p.y; s.vx = s.vy = 0; }
+      if (i === h) {
+        const p = toW(mouse.x, mouse.y);
+        if (el) {
+          // the star trails your hand a touch and carries its speed, so you can fling it when you let go
+          const nx = s.x + (p.x - s.x) * 0.45, ny = s.y + (p.y - s.y) * 0.45;
+          s.vx = nx - s.x; s.vy = ny - s.y; s.x = nx; s.y = ny;
+        } else { s.x = p.x; s.y = p.y; s.vx = s.vy = 0; }
+      } else if (pinned.has(s.n)) { s.vx = s.vy = 0; }
       else { s.vx -= s.x * 0.0004; s.vy -= s.y * 0.0004; s.vx *= 0.86; s.vy *= 0.86; s.x += s.vx; s.y += s.vy; }
       pos.set(s.n, { x: s.x, y: s.y });
     });
@@ -309,6 +320,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu }) {
   sky.addEventListener('pointerup', (e) => {
     if (drag && drag.type === 'star') {
       const i = drag.i, j = hit(e.clientX, e.clientY, i);
+      if (drag.moved && !elastic()) pinned.add(N[i].n);
+      else if (drag.moved) { N[i].vx *= 0.9; N[i].vy *= 0.9; } // fling: keeps most of its speed, then glides out
       if (!drag.moved) onOpen(N[i].n);
       else if (j >= 0 && !links.some((l) => (l.a === i && l.b === j) || (l.a === j && l.b === i))) {
         links.push({ a: i, b: j }); N[i].deg++; N[j].deg++;

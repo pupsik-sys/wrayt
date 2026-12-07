@@ -1,7 +1,7 @@
 {
   "name": "wrayt",
   "productName": "wrayt",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "A minimal writing app",
   "author": "wrayt",
   "license": "MIT",
@@ -10,7 +10,8 @@
     "build": "vite build",
     "start": "vite build && electron .",
     "dist": "vite build && electron-builder --win --publish never",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "dist:linux": "vite build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
@@ -44,6 +45,7 @@
       "dist/**",
       "electron/**",
       "build/icon.ico",
+      "build/icon.png",
       "package.json"
     ],
     "win": {
@@ -58,6 +60,17 @@
       "shortcutName": "wrayt",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "category": "Office",
+      "synopsis": "A minimal writing app",
+      "maintainer": "wrayt <wrayt@users.noreply.github.com>",
+      "executableName": "wrayt"
     },
     "publish": [
       {

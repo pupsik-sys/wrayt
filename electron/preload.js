@@ -4,6 +4,8 @@ const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('simpl', {
   currentVault: call('vault:current'),
   pickVault: call('vault:pick'),
+  recentVaults: call('vault:recent'),
+  switchVault: call('vault:switch'),
   list: call('notes:list'),
   read: call('notes:read'),
   write: call('notes:write'),

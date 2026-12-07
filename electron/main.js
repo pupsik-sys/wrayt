@@ -53,9 +53,27 @@ const settingsFile = () => path.join(vault, '.simpl', 'settings.json');
 async function setVault(dir) {
   vault = dir;
   await fs.mkdir(path.join(dir, '.simpl'), { recursive: true });
-  await writeJSON(configFile(), { ...(await readJSON(configFile(), {})), vault: dir });
+  const cfg = await readJSON(configFile(), {});
+  // vaults you've opened, newest first, so you can switch between them from the sidebar
+  const vaults = [dir, ...(cfg.vaults || []).filter((v) => v !== dir)].slice(0, 10);
+  await writeJSON(configFile(), { ...cfg, vault: dir, vaults });
   return dir;
 }
+
+ipcMain.handle('vault:recent', async () => {
+  const cfg = await readJSON(configFile(), {});
+  const list = cfg.vaults || (cfg.vault ? [cfg.vault] : []);
+  const out = [];
+  for (const v of list) { try { await fs.access(v); out.push(v); } catch {} }
+  return out;
+});
+// only a vault you've opened before (picked yourself in the folder dialog) can be switched to
+ipcMain.handle('vault:switch', async (_, dir) => {
+  const cfg = await readJSON(configFile(), {});
+  if (typeof dir !== 'string' || !(cfg.vaults || []).includes(dir)) throw new Error('Unknown vault');
+  await fs.access(dir);
+  return setVault(dir);
+});
 
 ipcMain.handle('vault:current', async () => {
   const cfg = await readJSON(configFile(), {});
@@ -198,7 +216,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 700, minHeight: 500,
     backgroundColor: '#000000',
-    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
+    icon: path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#000000', symbolColor: '#8a8a8a', height: 36 },
     webPreferences: {

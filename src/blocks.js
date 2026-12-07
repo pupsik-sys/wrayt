@@ -1,6 +1,6 @@
 // Highlight, foldable blocks (/block) and hand-drawn tables (/table).
 import { Mark, Node, Extension } from '@tiptap/core';
-import { Plugin } from '@tiptap/pm/state';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
 import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
@@ -92,7 +92,7 @@ export const Fold = Node.create({
       // open / close glides instead of jumping
       function slide(open) {
         anim?.cancel();
-        body.style.display = 'block';
+        body.style.display = 'flow-root';
         const full = body.scrollHeight;
         const from = open ? 0 : body.offsetHeight, to = open ? full : 0;
         body.style.overflow = 'hidden';
@@ -159,6 +159,33 @@ export const Fold = Node.create({
         stopEvent: (e) => (/^drag|^drop/.test(e.type) ? false : head.contains(e.target)),
         ignoreMutation: (m) => m.type !== 'selection' && !body.contains(m.target),
       };
+    };
+  },
+});
+
+// Ctrl+A inside a block (text or code) selects only that block's contents.
+// Press it again (or press it outside a block) and the whole note is selected as usual.
+export const BlockSelectAll = Extension.create({
+  name: 'blockSelectAll',
+  priority: 1000, // before the editor's own select-all
+  addKeyboardShortcuts() {
+    return {
+      'Mod-a': () => {
+        const { state, view } = this.editor;
+        const { $from, $to, from, to } = state.selection;
+        // innermost block or code block the cursor is in
+        for (let d = $from.depth; d > 0; d--) {
+          const n = $from.node(d);
+          if (n.type.name !== 'fold' && n.type.name !== 'codeBlock') continue;
+          const start = $from.start(d), end = $from.end(d);
+          if ($to.pos > end) break; // selection already reaches out of this block
+          const sel = TextSelection.between(state.doc.resolve(start), state.doc.resolve(end));
+          if (sel.from === from && sel.to === to) continue; // already all selected → widen to the next level up
+          view.dispatch(state.tr.setSelection(sel));
+          return true;
+        }
+        return false;
+      },
     };
   },
 });

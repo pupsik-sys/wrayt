@@ -16,6 +16,8 @@ export function mockApi() {
   return {
     currentVault: async () => 'C:/demo vault',
     pickVault: async () => 'C:/demo vault',
+    recentVaults: async () => ['C:/demo vault', 'C:/another vault'],
+    switchVault: async (v) => v,
     list: async () => [...files].map(([name, text], i) => ({ name, text, mtime: -i })),
     read: async (n) => files.get(n) ?? '',
     write: async (n, t) => void files.set(n, t),

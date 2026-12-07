@@ -15,10 +15,13 @@ import { createDraw } from './draw.js';
 import { createFonts } from './fonts.js';
 import { isolateLine } from './lines.js';
 import { createImageExtension, insertImageFiles, handleImagePaste, handleImageCopy, handleImageDrop, localizeImages } from './image.js';
-import { Highlight, Fold, insertFold, tableExtensions, TableInk, openTablePicker } from './blocks.js';
+import { Highlight, Fold, insertFold, tableExtensions, TableInk, openTablePicker, BlockSelectAll } from './blocks.js';
 import { createSlash, heading } from './slash.js';
 import { IndentParagraph, WordKeys, WordBackspace } from './keys.js';
 import { ClickToWrite } from './clicks.js';
+import { createFinder } from './finder.js';
+import { createKeyScroll } from './scrollkeys.js';
+import { createDotCursor } from './cursor.js';
 import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 
@@ -105,11 +108,11 @@ const editor = new Editor({
     Placeholder.configure({ placeholder: 'Start writing…' }),
     Markdown.configure({ html: true, linkify: false, breaks: false }),
     TextStyle, FontFamily, createImageExtension(api, { flash: (m) => flash(m) }),
-    Highlight, Fold, ...tableExtensions, TableInk,
+    Highlight, Fold, BlockSelectAll, ...tableExtensions, TableInk,
     WikiLinks, InkRoom, Shortcuts, WordKeys, WordBackspace, ClickToWrite,
   ],
   editorProps: {
-    handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e),
+    handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e) || keyScroll.escape(e),
     handlePaste: (_, e) => handleImagePaste(editor, api, e, flash),
     handleDrop: (view, e, slice, moved) => {
       if (handleImageDrop(view, e, slice, moved)) return true;
@@ -258,8 +261,10 @@ const collapsed = () => (settings.collapsed ||= {});
 
 function renderList() {
   const q = $('search').value.trim().toLowerCase();
+  // while searching, every hit is one flat row: no subnotes under it, or a note that matches
+  // AND sits under a matching parent would show up twice
   const row = (n, depth) => {
-    const kids = childrenOf(n.name), closed = collapsed()[n.name];
+    const kids = q ? [] : childrenOf(n.name), closed = collapsed()[n.name];
     return `<div class="item${n.name === current ? ' active' : ''}" data-name="${esc(n.name)}" data-depth="${depth}" style="padding-left:${10 + depth * 16}px">`
       + (kids.length ? `<i class="twist${closed ? '' : ' open'}" data-twist="${esc(n.name)}">▸</i>` : '<i class="dot"></i>')
       + `<span class="nm">${esc(n.name)}</span></div>`
@@ -608,7 +613,10 @@ function showMenu(x, y, title, items) {
   el.classList.remove('hidden');
   el.onclick = (e) => { const d = e.target.closest('[data-i]'); if (d) { items[+d.dataset.i].run(); hideMenu(); } };
 }
-const hideMenu = () => $('ctx').classList.add('hidden');
+const hideMenu = () => {
+  $('ctx').classList.add('hidden');
+  if (side.classList.contains('keep')) { side.classList.remove('keep'); if (!side.matches(':hover')) side.classList.remove('open'); }
+};
 addEventListener('mousedown', (e) => { if (!e.target.closest('#ctx')) hideMenu(); });
 
 /* ---------- sidebar ---------- */
@@ -645,6 +653,22 @@ $('notes').addEventListener('contextmenu', (e) => {
   }]);
 });
 $('newNote').addEventListener('click', newNote);
+
+// the vault name in the sidebar: switch between vaults you've opened, or open another folder
+async function leaveVault() { if (saveTimer) await save(); if (spotT) spotNow(); draw.flush(); }
+$('vaultBtn').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const r = $('vaultBtn').getBoundingClientRect(), now = await api.currentVault();
+  const recent = (await api.recentVaults?.()) || [now];
+  side.classList.add('keep'); // the menu sits outside the sidebar; don't let it slide away under it
+  showMenu(Math.max(12, r.left), r.bottom + 6, 'Vaults', [
+    ...recent.map((v) => ({
+      label: v.split(/[\\/]/).pop(), check: v === now,
+      run: async () => { if (v === now) return; await leaveVault(); await api.switchVault(v); start(); },
+    })),
+    { label: '＋ Open another folder…', run: async () => { await leaveVault(); if (await api.pickVault()) start(); } },
+  ]);
+});
 $('changeVault').addEventListener('click', async () => {
   if (saveTimer) await save();
   $('settings').classList.add('hidden');
@@ -665,6 +689,7 @@ const uni = createUniverse($('sky'), {
   },
   onSize: (sizes) => { settings.sizes = sizes; api.setSettings(settings); },
   showMenu,
+  elastic: () => prefs.elastic !== false,
 });
 async function openUniverse() {
   if (saveTimer) await save();
@@ -686,10 +711,25 @@ $('openUni').addEventListener('click', openUniverse);
 $('backBtn').addEventListener('click', closeUniverse);
 $('fitBtn').addEventListener('click', () => uni.center());
 
+/* ---------- Ctrl+K: search bar ---------- */
+const finder = createFinder({
+  el: $('finder'), input: $('findIn'), list: $('findList'),
+  getNotes: () => notes, getCurrent: () => current,
+  open: (name) => openNote(name),
+  onClose: () => { if (!$('uni').classList.contains('on')) editor.view.focus(); },
+});
+
+/* ---------- reading with the keyboard: Esc leaves the text, ↑ ↓ glide, Enter goes back in ---------- */
+const keyScroll = createKeyScroll({
+  scroll: $('scroll'), editor,
+  busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen()
+    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden'),
+});
+
 /* ---------- global keys ---------- */
 addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }
-  if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openSide(); $('search').focus(); }
+  if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); side.classList.remove('open'); hidePop(); finder.show(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on')) draw.toggle(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') ? closeUniverse() : openUniverse(); }
   if (e.key === 'Escape' && $('uni').classList.contains('on')) closeUniverse();
@@ -743,6 +783,16 @@ function applySpell() {
 }
 applySpell();
 $('tglSpell').addEventListener('click', () => { prefs.spellcheck = !prefs.spellcheck; savePrefs(); applySpell(); });
+const toggleUI = (id, on) => { $(id).classList.toggle('on', on); $(id).setAttribute('aria-checked', on); };
+// dot cursor (off unless you turn it on)
+const dotCursor = createDotCursor();
+const applyDot = () => { dotCursor.set(!!prefs.dotCursor); toggleUI('tglDot', !!prefs.dotCursor); };
+applyDot();
+$('tglDot').addEventListener('click', () => { prefs.dotCursor = !prefs.dotCursor; savePrefs(); applyDot(); });
+// elastic stars in the Universe (on unless you turn it off)
+const applyElastic = () => toggleUI('tglElastic', prefs.elastic !== false);
+applyElastic();
+$('tglElastic').addEventListener('click', () => { prefs.elastic = prefs.elastic === false; savePrefs(); applyElastic(); });
 function showTab(tab) {
   document.querySelectorAll('.set-tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
   document.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tab));

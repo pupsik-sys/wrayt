@@ -21,7 +21,10 @@
   <div class="edge" id="edge"></div>
   <div class="grip glass" id="grip"><i></i><i></i><i></i></div>
   <aside class="side glass" id="side">
-    <div class="brand">wrayt <span id="vaultName"></span></div>
+    <div class="brand">
+      <button id="vaultBtn" class="vault-btn" title="Switch vault"><span id="vaultName"></span><i>⌄</i></button>
+      <button id="openSettings" class="gear" title="Settings (Ctrl+,)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
     <input id="search" class="search" placeholder="Search" spellcheck="false">
     <div class="label">Notes</div>
     <div id="dropTop" class="drop-zone">↑ Drop here to move out</div>
@@ -32,7 +35,6 @@
     <div class="label">View</div>
     <div class="item" id="openUni">✦ Universe</div>
     <div class="item" id="exportPdf">⤓ Export as PDF</div>
-    <div class="item" id="openSettings">⚙ Settings</div>
   </aside>
 
   <!-- writing page -->
@@ -69,6 +71,14 @@
         <button id="tglFull" class="toggle" role="switch"><i></i></button>
       </div>
       <div class="set-row">
+        <div><div class="set-name">Dot cursor</div><div class="set-sub">A soft white dot instead of the arrow</div></div>
+        <button id="tglDot" class="toggle" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
+        <div><div class="set-name">Elastic stars</div><div class="set-sub">Universe: linked stars follow along, you can fling them</div></div>
+        <button id="tglElastic" class="toggle" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
         <div><div class="set-name">Vault</div><div class="set-sub" id="setVault"></div></div>
         <button id="changeVault" class="set-btn">Change…</button>
       </div>
@@ -101,6 +111,11 @@
         <div class="kb-group">Notes</div>
         <div class="kb-row"><span>New note</span><span class="kb"><kbd>Ctrl</kbd><kbd>N</kbd></span></div>
         <div class="kb-row"><span>Search notes</span><span class="kb"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+        <div class="kb-row"><span>Select all in a block (again: whole note)</span><span class="kb"><kbd>Ctrl</kbd><kbd>A</kbd></span></div>
+        <div class="kb-row"><span>Stop typing, just read</span><span class="kb"><kbd>Esc</kbd></span></div>
+        <div class="kb-row"><span>Glide up / down while reading</span><span class="kb"><kbd>↑</kbd><span class="kb-sep">/</span><kbd>↓</kbd></span></div>
+        <div class="kb-row"><span>A screen up / down</span><span class="kb"><kbd>PgUp</kbd><span class="kb-sep">/</span><kbd>Space</kbd></span></div>
+        <div class="kb-row"><span>Back into the text</span><span class="kb"><kbd>Enter</kbd></span></div>
         <div class="kb-row"><span>Export as PDF</span><span class="kb"><kbd>Ctrl</kbd><kbd>P</kbd></span></div>
         <div class="kb-row"><span>Make a subnote</span><span class="kb"><em>Drag onto a note</em></span></div>
         <div class="kb-row"><span>Reorder notes</span><span class="kb"><em>Drag above / below a note</em></span></div>
@@ -140,6 +155,11 @@
     <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
     <button data-act="clear" title="Clear page">Clear</button>
     <button data-act="done" class="done" title="Done (Esc)">Done</button>
+  </div>
+
+  <div id="finder" class="finder hidden">
+    <input id="findIn" class="find-in glass" placeholder="Search notes" spellcheck="false" autocomplete="off">
+    <div id="findList" class="find-list glass"></div>
   </div>
 
   <div id="linkPop" class="pop glass hidden"></div>

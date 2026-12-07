@@ -420,3 +420,57 @@ body.note-dragging,body.note-dragging *{cursor:grabbing!important;user-select:no
 .tp-title #tpSize{margin-left:6px;font-weight:500;color:rgba(255,255,255,.45);font-variant-numeric:tabular-nums}
 /* the sidebar's height limit is counted on screen, not in its own (zoomed) units */
 .side{max-height:calc(80vh / var(--ui-zoom,1))}
+
+/* ---------- 0.5.4 ---------- */
+/* pictures placed left/right inside a block stay inside it, with the text flowing beside them */
+.fold-body{display:flow-root}
+.fold-body .img-wrap.float-left,.fold-body .img-wrap.float-right{max-width:55%}
+
+/* sidebar top row: vault name (switch vaults) · settings icon */
+.brand{align-items:center;padding:0 4px 10px 6px}
+.vault-btn{display:flex;align-items:center;gap:6px;min-width:0;background:none;border:0;color:#fff;font:600 14px Inter;
+  padding:6px 8px;border-radius:9px;cursor:pointer;transition:background .15s}
+.vault-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;font-size:14px;font-weight:600}
+.vault-btn i{font-style:normal;color:var(--muted);font-size:12px;line-height:1;transform:translateY(-2px);transition:color .15s}
+.vault-btn:hover{background:rgba(255,255,255,.06)}
+.vault-btn:hover i{color:#fff}
+.gear{flex:none;display:flex;align-items:center;justify-content:center;width:30px;height:30px;background:none;border:0;
+  border-radius:9px;color:rgba(255,255,255,.45);cursor:pointer;transition:color .2s,background .2s,transform .5s cubic-bezier(.2,.9,.2,1)}
+.gear svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.gear:hover{color:#fff;background:rgba(255,255,255,.06);transform:rotate(45deg)}
+
+/* Ctrl+K: just a search bar; matches fade in under it */
+.finder{position:fixed;left:50%;top:22vh;width:min(520px,82vw);z-index:60;transform:translate(-50%,-8px);opacity:0;
+  transition:opacity .22s,transform .3s cubic-bezier(.2,.9,.2,1)}
+.finder.on{opacity:1;transform:translate(-50%,0)}
+.finder.hidden{display:none}
+.find-in{width:100%;padding:14px 20px;border-radius:16px;color:#fff;font:400 16px Inter;outline:none;letter-spacing:.1px}
+.find-in::placeholder{color:rgba(255,255,255,.3)}
+.find-list{margin-top:8px;padding:6px;border-radius:14px;opacity:0;transform:translateY(-4px);pointer-events:none;
+  transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.2,1)}
+.find-list.on{opacity:1;transform:none;pointer-events:auto}
+.find-list:not(.on){height:0;padding:0;border-width:0;overflow:hidden}
+.find-list [data-i]{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-radius:10px;cursor:pointer}
+.find-list [data-i].sel{background:rgba(255,255,255,.08)}
+.find-list .fn{font-size:14px;color:rgba(255,255,255,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.find-list .sel .fn{color:#fff}
+.find-list .fn b{color:#fff;font-weight:600;text-shadow:0 0 10px rgba(255,255,255,.35)}
+.find-list .cur .fn::after{content:' · open';color:rgba(255,255,255,.28);font-size:12px}
+.find-list .fs{font-size:12px;color:rgba(255,255,255,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.find-list .fs b{color:rgba(255,255,255,.75);font-weight:500}
+.find-list .none{padding:8px 12px;font-size:13px;color:rgba(255,255,255,.35)}
+
+/* dot cursor (Settings) */
+body.dot-cursor-on,body.dot-cursor-on *{cursor:none!important}
+body.dot-cursor-on.drawing #ink{cursor:crosshair!important}
+.dot-cursor{position:fixed;left:0;top:0;width:0;height:0;z-index:9999;pointer-events:none;display:none}
+body.dot-cursor-on .dot-cursor{display:block}
+.dot-cursor::after{content:'';position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#fff;
+  box-shadow:0 0 10px rgba(255,255,255,.55),0 0 2px rgba(255,255,255,.9);opacity:0;
+  transition:opacity .25s,width .22s cubic-bezier(.2,.9,.2,1),height .22s cubic-bezier(.2,.9,.2,1),left .22s cubic-bezier(.2,.9,.2,1),top .22s cubic-bezier(.2,.9,.2,1),border-radius .22s,background .2s}
+.dot-cursor.shown::after{opacity:1}
+.dot-cursor.hide::after{opacity:0}
+.dot-cursor.link::after{left:-9px;top:-9px;width:18px;height:18px;background:rgba(255,255,255,.18);box-shadow:0 0 0 1px rgba(255,255,255,.6),0 0 14px rgba(255,255,255,.25)}
+.dot-cursor.text::after{left:-1.5px;top:-10px;width:3px;height:20px;border-radius:2px}
+.dot-cursor.down::after{transform:scale(.7)}
+@media print{.dot-cursor,.finder{display:none!important}}
