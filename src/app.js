@@ -20,7 +20,7 @@ import { createSlash, heading } from './slash.js';
 import { IndentParagraph, WordKeys, WordBackspace } from './keys.js';
 import { ClickToWrite } from './clicks.js';
 import { createFinder } from './finder.js';
-import { createKeyScroll } from './scrollkeys.js';
+import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
 import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
@@ -113,6 +113,7 @@ const editor = new Editor({
   ],
   editorProps: {
     handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e) || keyScroll.escape(e),
+    handleScrollToSelection: smoothReveal($('scroll')),
     handlePaste: (_, e) => handleImagePaste(editor, api, e, flash),
     handleDrop: (view, e, slice, moved) => {
       if (handleImageDrop(view, e, slice, moved)) return true;
@@ -260,19 +261,15 @@ const isAncestor = (a, n) => { for (let p = parentOf(n); p; p = parentOf(p)) if 
 const collapsed = () => (settings.collapsed ||= {});
 
 function renderList() {
-  const q = $('search').value.trim().toLowerCase();
-  // while searching, every hit is one flat row: no subnotes under it, or a note that matches
-  // AND sits under a matching parent would show up twice
+  // (searching is Ctrl+K now, so the sidebar always shows the tree)
   const row = (n, depth) => {
-    const kids = q ? [] : childrenOf(n.name), closed = collapsed()[n.name];
+    const kids = childrenOf(n.name), closed = collapsed()[n.name];
     return `<div class="item${n.name === current ? ' active' : ''}" data-name="${esc(n.name)}" data-depth="${depth}" style="padding-left:${10 + depth * 16}px">`
       + (kids.length ? `<i class="twist${closed ? '' : ' open'}" data-twist="${esc(n.name)}">▸</i>` : '<i class="dot"></i>')
       + `<span class="nm">${esc(n.name)}</span></div>`
       + (kids.length && !closed ? kids.map((k) => row(k, depth + 1)).join('') : '');
   };
-  $('notes').innerHTML = q
-    ? notes.filter((n) => n.name.toLowerCase().includes(q) || n.text.toLowerCase().includes(q)).map((n) => row(n, 0)).join('')
-    : topLevel().map((n) => row(n, 0)).join('');
+  $('notes').innerHTML = topLevel().map((n) => row(n, 0)).join('');
 }
 
 // every note in the order you see it (collapsed ones included)
@@ -309,7 +306,7 @@ const setParent = (child, parent) => {
 let drag = null, suppressClick = false;
 const dropLine = document.createElement('div'); dropLine.className = 'drop-line';
 $('notes').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || e.target.closest('[data-twist]') || $('search').value.trim()) return;
+  if (e.button !== 0 || e.target.closest('[data-twist]')) return;
   const d = e.target.closest('[data-name]'); if (!d) return;
   drag = { name: d.dataset.name, el: d, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, started: false, target: null };
 });
@@ -321,8 +318,8 @@ function startDrag() {
   drag.ghost.className = 'drag-ghost glass';
   drag.ghost.textContent = drag.name;
   document.body.append(drag.ghost);
-  // the "move out" zone floats over the search box, so the list never jumps under the cursor
-  const s = $('search'), z = $('dropTop');
+  // the "move out" zone floats over the "Notes" label, so the list never jumps under the cursor
+  const s = $('notesLabel'), z = $('dropTop');
   Object.assign(z.style, { top: s.offsetTop + 'px', left: s.offsetLeft + 'px', width: s.offsetWidth + 'px', height: s.offsetHeight + 'px' });
   z.classList.toggle('show', !!parentOf(drag.name));
   getSelection()?.removeAllRanges();
@@ -624,9 +621,7 @@ const side = $('side');
 const openSide = () => side.classList.add('open');
 $('edge').addEventListener('mouseenter', openSide);
 $('grip').addEventListener('mouseenter', openSide);
-side.addEventListener('mouseleave', () => { if (document.activeElement !== $('search') && !drag?.started && !side.classList.contains('keep')) side.classList.remove('open'); });
-$('search').addEventListener('input', renderList);
-$('search').addEventListener('blur', () => { if (!side.matches(':hover')) side.classList.remove('open'); });
+side.addEventListener('mouseleave', () => { if (!drag?.started && !side.classList.contains('keep')) side.classList.remove('open'); });
 $('notes').addEventListener('click', (e) => {
   const t = e.target.closest('[data-twist]');
   if (t) { const n = t.dataset.twist; collapsed()[n] ? delete collapsed()[n] : (collapsed()[n] = true); api.setSettings(settings); renderList(); return; }
@@ -707,7 +702,6 @@ async function openUniverse() {
 }
 let tipT, tipShown = false;
 function closeUniverse() { $('uni').classList.remove('on'); uni.stop(); }
-$('openUni').addEventListener('click', openUniverse);
 $('backBtn').addEventListener('click', closeUniverse);
 $('fitBtn').addEventListener('click', () => uni.center());
 
@@ -798,6 +792,7 @@ function showTab(tab) {
   document.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tab));
   document.querySelector('.settings').classList.toggle('wide', tab === 'fonts');
   if (tab === 'fonts') fonts.showPane();
+  if (tab === 'export') { if (!picked.size && current) picked.add(current); renderExport(); }
 }
 async function openSettings(tab) {
   side.classList.remove('open');
@@ -864,7 +859,18 @@ fitTitle();
 
 /* ---------- export as PDF ---------- */
 let exporting = false;
-async function exportPdf() {
+function toast(text, button, onClick) {
+  const t = document.createElement('div');
+  t.className = 'update-toast glass';
+  t.innerHTML = `<span>${esc(text)}</span><button>${esc(button)}</button>`;
+  t.querySelector('button').onclick = () => { onClick(); t.remove(); };
+  document.body.append(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 600); }, 6000);
+}
+// toDir: part of a batch (saved into the folder picked once, no dialog, no toast); returns the file
+async function exportPdf(toDir) {
+  toDir = toDir === true;
   if (exporting || !current) return;
   exporting = true;
   try {
@@ -882,19 +888,52 @@ async function exportPdf() {
     document.documentElement.style.setProperty('--pdf-h', height + 'px'); // clip so nothing spills onto a 2nd page
     editor.commands.blur(); window.getSelection()?.removeAllRanges(); // no caret in the PDF
     let file;
-    try { file = await api.exportPdf(current, $('scroll').clientWidth, height); }
+    try { file = await api.exportPdf(current, $('scroll').clientWidth, height, toDir); }
     finally { document.documentElement.style.removeProperty('--pdf-h'); if (z !== 1) api.setZoom(z); }
-    if (!file) return;
-    const t = document.createElement('div');
-    t.className = 'update-toast glass';
-    t.innerHTML = `<span>PDF saved</span><button>Open</button>`;
-    t.querySelector('button').onclick = () => { api.openPdf(); t.remove(); };
-    document.body.append(t);
-    requestAnimationFrame(() => t.classList.add('show'));
-    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 600); }, 6000);
+    if (file && !toDir) toast('PDF saved', 'Open', () => api.openPdf());
+    return file;
   } catch (err) {
     flash('PDF export failed');
   } finally { exporting = false; }
 }
-$('exportPdf').addEventListener('click', exportPdf);
-addEventListener('keydown', (e) => { if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); exportPdf(); } });
+// Ctrl+E exports the open note (Ctrl+P still works too)
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && ['e', 'p'].includes(e.key.toLowerCase())) { e.preventDefault(); exportPdf(); }
+});
+
+/* Settings → Export: tick notes, export them all at once into one folder */
+const picked = new Set();
+function renderExport() {
+  const names = treeOrder(), depth = (n) => { let d = 0; for (let p = parentOf(n); p; p = parentOf(p)) d++; return d; };
+  $('exList').innerHTML = names.map((n) => `<label class="ex-row" style="padding-left:${8 + depth(n) * 16}px">`
+    + `<input type="checkbox" data-n="${esc(n)}"${picked.has(n) ? ' checked' : ''}><i></i><span>${esc(n)}</span></label>`).join('');
+  const k = names.filter((n) => picked.has(n)).length;
+  $('exGo').textContent = k ? `Export ${k} as PDF` : 'Export as PDF';
+  $('exGo').disabled = !k;
+  $('exAll').textContent = k === names.length ? 'Select none' : 'Select all';
+}
+$('exList').addEventListener('change', (e) => {
+  const c = e.target.closest('[data-n]'); if (!c) return;
+  c.checked ? picked.add(c.dataset.n) : picked.delete(c.dataset.n); renderExport();
+});
+$('exAll').addEventListener('click', () => {
+  const names = treeOrder(), all = names.every((n) => picked.has(n));
+  picked.clear(); if (!all) names.forEach((n) => picked.add(n)); renderExport();
+});
+$('exGo').addEventListener('click', async () => {
+  const list = treeOrder().filter((n) => picked.has(n));
+  if (!list.length || !api.pickPdfDir) return;
+  if (!(await api.pickPdfDir())) return;
+  $('settings').classList.add('hidden');
+  const back = current; let done = 0;
+  for (const name of list) {
+    flash(`Exporting ${done + 1} / ${list.length}…`);
+    await openNote(name);
+    // let the pictures load so they're in the PDF
+    const imgs = [...editor.view.dom.querySelectorAll('img')].filter((i) => !i.complete);
+    await Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 3000); })));
+    if (await exportPdf(true)) done++;
+  }
+  if (back && back !== current) await openNote(back);
+  toast(`${done} PDF${done === 1 ? '' : 's'} saved`, 'Open folder', () => api.openPdfDir());
+});

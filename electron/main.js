@@ -267,13 +267,23 @@ function setupUpdates(win) {
 ipcMain.handle('app:version', () => app.getVersion());
 
 // Export as PDF: one continuous black page, exactly as the note looks in wrayt
-let lastPdf = null;
-ipcMain.handle('pdf:export', async (e, name, widthPx, heightPx) => {
+let lastPdf = null, exportDir = null;
+// exporting several notes: pick the folder once, then each note is saved there as <name>.pdf
+ipcMain.handle('pdf:pickDir', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Save the PDFs in…', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'],
+  });
+  exportDir = r.canceled ? null : r.filePaths[0];
+  return exportDir;
+});
+ipcMain.handle('pdf:openDir', () => (exportDir ? shell.openPath(exportDir) : null));
+ipcMain.handle('pdf:export', async (e, name, widthPx, heightPx, toDir) => {
   name = safeName(name);
   const w = Math.max(300, Math.min(4000, Number(widthPx) || 900));
   const h = Math.max(300, Math.min(19000, Number(heightPx) || 1200)); // PDF pages max out at 200 inches
   const win = BrowserWindow.fromWebContents(e.sender);
   const r = process.env.SIMPL_PDF_OUT && !app.isPackaged ? { filePath: process.env.SIMPL_PDF_OUT } // dev-only test hook
+    : toDir && exportDir ? { filePath: path.join(exportDir, name + '.pdf') }
     : await dialog.showSaveDialog(win, {
     title: 'Export as PDF',
     defaultPath: path.join(app.getPath('documents'), name + '.pdf'),

@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('simpl', {
   setZoom: (z) => webFrame.setZoomFactor(z),
   exportPdf: call('pdf:export'),
   openPdf: call('pdf:open'),
+  pickPdfDir: call('pdf:pickDir'),
+  openPdfDir: call('pdf:openDir'),
   getSettings: call('settings:get'),
   setSettings: call('settings:set'),
 });

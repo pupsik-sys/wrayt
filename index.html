@@ -25,16 +25,10 @@
       <button id="vaultBtn" class="vault-btn" title="Switch vault"><span id="vaultName"></span><i>⌄</i></button>
       <button id="openSettings" class="gear" title="Settings (Ctrl+,)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     </div>
-    <input id="search" class="search" placeholder="Search" spellcheck="false">
-    <div class="label">Notes</div>
+    <div class="label" id="notesLabel">Notes</div>
     <div id="dropTop" class="drop-zone">↑ Drop here to move out</div>
     <div id="notes" class="notes"></div>
     <div class="item muted" id="newNote">+ New note</div>
-    <div class="label">Write</div>
-    <div class="item font-item" id="fontBtn" title="Font for the selection, this line or the whole note"><span class="aa">Aa</span><span id="fontName">Inter</span><i class="chev">›</i></div>
-    <div class="label">View</div>
-    <div class="item" id="openUni">✦ Universe</div>
-    <div class="item" id="exportPdf">⤓ Export as PDF</div>
   </aside>
 
   <!-- writing page -->
@@ -60,7 +54,12 @@
         <div class="lib-title">Settings</div>
         <button id="setClose" class="lib-close">✕</button>
       </div>
-      <div class="set-tabs"><button data-tab="general" class="on">General</button><button data-tab="fonts">Fonts</button><button data-tab="controls">Controls</button></div>
+      <div class="set-tabs"><button data-tab="general" class="on">General</button><button data-tab="fonts">Fonts</button><button data-tab="export">Export</button><button data-tab="controls">Controls</button></div>
+      <div class="set-body hidden" data-pane="export">
+        <div class="ex-head"><span>Pick the notes to save as PDF</span><button id="exAll" class="set-btn">Select all</button></div>
+        <div id="exList" class="ex-list"></div>
+        <button id="exGo" class="btn ex-go" disabled>Export as PDF</button>
+      </div>
       <div class="set-body" data-pane="general">
       <div class="set-row">
         <div><div class="set-name">Spell check</div><div class="set-sub">Red underlines under misspelled words</div></div>
@@ -101,7 +100,7 @@
         <div class="kb-row"><span>Move a block / text ⇄ code</span><span class="kb"><em>Drag its grip · the &lt;/&gt; button</em></span></div>
         <div class="kb-row"><span>Indent / sub-point (next cell in a table)</span><span class="kb"><kbd>Tab</kbd></span></div>
         <div class="kb-row"><span>Outdent / back out a level</span><span class="kb"><kbd>Shift</kbd><kbd>Tab</kbd></span></div>
-        <div class="kb-row"><span>Font for the selection, line or note</span><span class="kb"><em>Sidebar → Aa</em></span></div>
+        <div class="kb-row"><span>Font for the selection, line or note (Tab: line ⇄ note)</span><span class="kb"><kbd>Ctrl</kbd><kbd>F</kbd></span></div>
         <div class="kb-row"><span>Line break in the same paragraph</span><span class="kb"><kbd>Shift</kbd><kbd>Enter</kbd></span></div>
         <div class="kb-row"><span>Link a note</span><span class="kb"><kbd>[[</kbd></span></div>
         <div class="kb-row"><span>Link & open the note</span><span class="kb"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
@@ -116,7 +115,7 @@
         <div class="kb-row"><span>Glide up / down while reading</span><span class="kb"><kbd>↑</kbd><span class="kb-sep">/</span><kbd>↓</kbd></span></div>
         <div class="kb-row"><span>A screen up / down</span><span class="kb"><kbd>PgUp</kbd><span class="kb-sep">/</span><kbd>Space</kbd></span></div>
         <div class="kb-row"><span>Back into the text</span><span class="kb"><kbd>Enter</kbd></span></div>
-        <div class="kb-row"><span>Export as PDF</span><span class="kb"><kbd>Ctrl</kbd><kbd>P</kbd></span></div>
+        <div class="kb-row"><span>Export this note as PDF (several: Settings → Export)</span><span class="kb"><kbd>Ctrl</kbd><kbd>E</kbd></span></div>
         <div class="kb-row"><span>Make a subnote</span><span class="kb"><em>Drag onto a note</em></span></div>
         <div class="kb-row"><span>Reorder notes</span><span class="kb"><em>Drag above / below a note</em></span></div>
         <div class="kb-row"><span>Out of its parent</span><span class="kb"><em>Drag out of the sidebar</em></span></div>

@@ -474,3 +474,19 @@ body.dot-cursor-on .dot-cursor{display:block}
 .dot-cursor.text::after{left:-1.5px;top:-10px;width:3px;height:20px;border-radius:2px}
 .dot-cursor.down::after{transform:scale(.7)}
 @media print{.dot-cursor,.finder{display:none!important}}
+
+/* Ctrl+F picker: the font picked with the arrow keys */
+.fp-list div.sel{background:rgba(255,255,255,.1);color:#fff}
+
+/* Settings → Export */
+.ex-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 6px 10px;font-size:13px;color:rgba(255,255,255,.55)}
+.ex-list{max-height:46vh;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.15) transparent;border-top:1px solid rgba(255,255,255,.05)}
+.ex-row{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px;font-size:13.5px;color:rgba(255,255,255,.75);cursor:pointer;transition:background .15s,color .15s}
+.ex-row:hover{background:rgba(255,255,255,.05);color:#fff}
+.ex-row input{position:absolute;opacity:0;pointer-events:none}
+.ex-row i{flex:none;width:14px;height:14px;border-radius:5px;border:1px solid rgba(255,255,255,.3);transition:background .2s,border-color .2s,box-shadow .2s}
+.ex-row input:checked + i{background:#fff;border-color:#fff;box-shadow:0 0 10px rgba(255,255,255,.45)}
+.ex-row input:checked ~ span{color:#fff}
+.ex-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-go{width:100%;margin-top:12px}
+.ex-go:disabled{opacity:.35;cursor:default}

@@ -40,10 +40,7 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     const f = editor.getAttributes('textStyle').fontFamily;
     return f ? f.replace(/^"|"$/g, '').split(',')[0].trim() : null;
   }
-  function updateLabel() {
-    $('fontName').textContent = selectionFont() || noteFont();
-    $('fontName').style.fontFamily = stack($('fontName').textContent);
-  }
+  function updateLabel() {} // the font name used to show in the sidebar; Ctrl+F shows it in the picker now
 
   // The font you picked last keeps going: an empty line you click into writes in it too
   // (a font on an empty line only lives in the cursor and was lost on every click before).
@@ -94,15 +91,11 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     updateLabel();
   }
 
-  /* ---- the font button lives in the sidebar; the picker opens beside it ---- */
-  const side = $('side');
-  const refreshBar = () => {
-    const open = !$('fontPick').classList.contains('hidden');
-    $('fontBtn').classList.toggle('on', open);
-    side.classList.toggle('keep', open); // the sidebar stays out while you pick
-    if (!open && !side.matches(':hover')) side.classList.remove('open');
-  };
-  $('fontBtn').addEventListener('mousedown', (e) => e.preventDefault()); // keep the text selection
+  /* ---- Ctrl+F: the picker opens right at your cursor ---- */
+  const refreshBar = () => {};
+  let pick = -1; // highlighted font (keyboard)
+  const rows = () => [...$('fpList').querySelectorAll('[data-font]')];
+  const paintPick = () => rows().forEach((d, i) => { d.classList.toggle('sel', i === pick); if (i === pick) d.scrollIntoView({ block: 'nearest' }); });
 
   /* ---- picker ---- */
   function showPicker() {
@@ -114,17 +107,38 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     const row = (f, removable) => `<div data-font="${esc(f)}" ${removable ? 'data-removable="1"' : ''} style="font-family:${esc(stack(f))}">${esc(f)}<span>${f === cur ? '✓' : ''}</span></div>`;
     $('fpList').innerHTML = (installed.length ? `<div class="lbl">Your fonts</div>` + installed.map((f) => row(f, true)).join('') : '')
       + `<div class="lbl">Built in</div>` + BUILTIN.map((f) => row(f)).join('');
-    const r = $('fontBtn').getBoundingClientRect(), s = side.getBoundingClientRect();
+    const wasOpen = !p.classList.contains('hidden');
     p.classList.remove('hidden');
-    // the picker shrinks with the sidebar (CSS zoom), so its own left/top count in zoomed pixels
+    pick = Math.max(0, rows().findIndex((d) => d.dataset.font === cur)); paintPick();
+    if (wasOpen) return; // switching line ⇄ note: it stays where it is
+    // below the cursor (above it near the bottom of the window); the picker is CSS-zoomed, so left/top count in zoomed pixels
+    const c = editor.view.coordsAtPos(editor.state.selection.head);
     const z = parseFloat(getComputedStyle(p).zoom) || 1;
-    const h = p.getBoundingClientRect().height;
-    p.style.left = (s.right + 12) / z + 'px';
-    p.style.top = Math.max(12, Math.min(innerHeight - h - 12, r.top - 8)) / z + 'px';
-    refreshBar();
+    const { width: w, height: h } = p.getBoundingClientRect();
+    const top = c.bottom + 10 + h > innerHeight - 12 ? Math.max(12, c.top - h - 10) : c.bottom + 10;
+    p.style.left = Math.max(12, Math.min(innerWidth - w - 12, c.left - 12)) / z + 'px';
+    p.style.top = top / z + 'px';
   }
   function hidePicker() { $('fontPick').classList.add('hidden'); refreshBar(); }
-  $('fontBtn').addEventListener('click', () => ($('fontPick').classList.contains('hidden') ? showPicker() : hidePicker()));
+  const isOpen = () => !$('fontPick').classList.contains('hidden');
+  // while it's open: ↑ ↓ pick, Enter use, Tab this line ⇄ whole note, Esc close (the text keeps its cursor)
+  addEventListener('keydown', (e) => {
+    if (!isOpen()) return;
+    const n = rows().length, stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key === 'ArrowDown') { stop(); pick = (pick + 1) % n; paintPick(); }
+    else if (e.key === 'ArrowUp') { stop(); pick = (pick - 1 + n) % n; paintPick(); }
+    else if (e.key === 'Enter') { stop(); const d = rows()[pick]; if (d) useFont(d.dataset.font); }
+    else if (e.key === 'Tab') { stop(); if (editor.state.selection.empty) { scope = scope === 'line' ? 'note' : 'line'; showPicker(); } }
+    else if (e.key === 'Escape') { stop(); hidePicker(); editor.view.focus(); }
+    else if (!(e.ctrlKey && e.key.toLowerCase() === 'f')) hidePicker(); // any other key: back to typing
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (!e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return;
+    e.preventDefault();
+    if (isOpen()) return hidePicker();
+    if (!editor.isFocused) editor.view.focus();
+    showPicker();
+  });
   $('fontPick').addEventListener('mousedown', (e) => e.preventDefault());
   $('fpHint').addEventListener('click', (e) => { const s = e.target.closest('[data-scope]'); if (s) { scope = s.dataset.scope; showPicker(); } });
   $('fpList').addEventListener('click', (e) => { const d = e.target.closest('[data-font]'); if (d) useFont(d.dataset.font); });
@@ -138,7 +152,7 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     flash(`Removed ${f}`); showPicker();
   });
   addEventListener('mousedown', (e) => {
-    if (!e.target.closest('#fontPick') && !e.target.closest('#fontBtn')) hidePicker();
+    if (!e.target.closest('#fontPick')) hidePicker();
   });
   $('uploadFonts').addEventListener('click', async () => {
     hidePicker();
