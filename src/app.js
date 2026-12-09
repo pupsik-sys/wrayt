@@ -23,6 +23,7 @@ import { createFinder } from './finder.js';
 import { nameKey, LOOKALIKE } from './names.js';
 import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
+import { createCosmos } from './cosmos.js';
 import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 
@@ -161,23 +162,34 @@ var fonts = createFonts({
 });
 
 /* ---------- drawing (Ctrl+D) ---------- */
-// every top-level line/picture/table with where it starts on the page, so drawings can stay pinned to it
-// (empty = a blank line; room = space added above it so a drawing doesn't sit on it)
+// every line/picture/table with where it starts on the page, so drawings can stay pinned to it.
+// Lines inside blocks and lists count one by one (leaf), so a drawing pins to the exact line, not the
+// whole block; the blocks and lists themselves are listed too (not leaf), for drawings pinned to them before.
+// (empty = a blank line; room = space added above it so a drawing doesn't sit on it; pos = where it is in the note)
+const INTO = new Set(['fold', 'bulletList', 'orderedList', 'listItem', 'blockquote']);
 function blockTops() {
   const sr = $('scroll').getBoundingClientRect(), st = $('scroll').scrollTop, out = [];
-  editor.state.doc.forEach((node, offset, i) => {
-    const dom = editor.view.nodeDOM(offset);
-    if (!dom?.getBoundingClientRect) return;
-    const r = dom.getBoundingClientRect();
-    out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: r.top - sr.top + st, bottom: r.bottom - sr.top + st,
-      empty: node.type.name === 'paragraph' && !node.childCount, room: parseFloat(dom.style.paddingTop) || 0, i });
+  editor.state.doc.descendants((node, pos) => {
+    if (!node.isBlock) return false;
+    const into = INTO.has(node.type.name);
+    const dom = editor.view.nodeDOM(pos);
+    if (dom?.getBoundingClientRect) {
+      const r = dom.getBoundingClientRect();
+      if (r.height || !into) out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: r.top - sr.top + st, bottom: r.bottom - sr.top + st,
+        empty: node.type.name === 'paragraph' && !node.childCount, room: parseFloat(dom.style?.paddingTop) || 0, pos, leaf: !into, i: out.length });
+    }
+    // a folded-shut block hides its lines: only the block itself counts then
+    return into && !(node.type.name === 'fold' && !node.attrs.open);
   });
   return out;
 }
-// push the line with doc index i down by px (a node decoration, so it never touches the saved text)
+// push the lines at these positions down by px (node decorations, so they never touch the saved text)
 function makeRoom(room) {
   const decos = [];
-  editor.state.doc.forEach((node, offset, i) => { const px = room.get(i); if (px) decos.push(Decoration.node(offset, offset + node.nodeSize, { style: `padding-top:${px}px` })); });
+  for (const [pos, px] of room) {
+    const node = editor.state.doc.nodeAt(pos);
+    if (node && px > 0) decos.push(Decoration.node(pos, pos + node.nodeSize, { style: `padding-top:${px}px` }));
+  }
   editor.view.dispatch(editor.state.tr.setMeta(inkRoomKey, DecorationSet.create(editor.state.doc, decos)).setMeta('addToHistory', false));
 }
 const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m), blocks: blockTops, makeRoom,
@@ -196,7 +208,8 @@ async function save() {
   const text = getMarkdown();
   const n = notes.find((x) => x.name === current);
   if (n && n.text === text) return;
-  await api.write(current, text);
+  try { await api.write(current, text); }
+  catch { flash('Couldn’t save, trying again…'); saveTimer = setTimeout(save, 3000); return; } // disk full, file locked…: keep it and retry
   if (n) { n.text = text; n.mtime = Date.now(); }
   flash('Saved');
 }
@@ -787,6 +800,11 @@ const dotCursor = createDotCursor();
 const applyDot = () => { dotCursor.set(!!prefs.dotCursor); toggleUI('tglDot', !!prefs.dotCursor); };
 applyDot();
 $('tglDot').addEventListener('click', () => { prefs.dotCursor = !prefs.dotCursor; savePrefs(); applyDot(); });
+// galaxy background (off unless you turn it on)
+const cosmos = createCosmos($('scroll'));
+const applyCosmos = () => { cosmos.set(!!prefs.cosmos); toggleUI('tglCosmos', !!prefs.cosmos); };
+applyCosmos();
+$('tglCosmos').addEventListener('click', () => { prefs.cosmos = !prefs.cosmos; savePrefs(); applyCosmos(); });
 // elastic stars in the Universe (on unless you turn it off)
 const applyElastic = () => toggleUI('tglElastic', prefs.elastic !== false);
 applyElastic();

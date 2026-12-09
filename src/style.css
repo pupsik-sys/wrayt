@@ -503,3 +503,15 @@ body.dot-cursor-on .dot-cursor{display:block}
 .ink-text:empty::before{content:'Type…';color:rgba(255,255,255,.28)}
 body.drawing #ink[data-tool="text"]{cursor:text}
 @media print{.ink-text{backdrop-filter:none;border-color:rgba(255,255,255,.08);box-shadow:none}}
+
+/* Ctrl+F live preview */
+.fp-preview,.fp-preview *{font-family:var(--fp-font)!important}
+
+/* Settings → Galaxy background (black and white) */
+#cosmos{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .9s ease}
+body.cosmos-on #cosmos{opacity:1}
+#cosmos i,#cosmos b{position:absolute;inset:0;background-repeat:repeat;background-size:1100px 1100px;background-position:0 var(--cy,0px)}
+#cosmos b{animation:cosmos-tw 7s ease-in-out infinite alternate}
+@keyframes cosmos-tw{from{opacity:.25}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){#cosmos b{animation:none;opacity:.7}}
+@media print{#cosmos{display:none!important}}

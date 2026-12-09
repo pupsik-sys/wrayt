@@ -92,12 +92,19 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     else if (text !== t.text) { t.text = text; }
     scheduleSave();
   }
+  // pin a text field to the line it's on; like a drawing, the first line below it gets pushed down
+  function pinText(t, list) {
+    if (!list.length) return;
+    const i = leafAt(t.y, list), h = t.el?.offsetHeight || 40;
+    const cov = Math.max(1, leavesFrom(i, list).filter((o) => o.top < t.y + h - 2).length);
+    Object.assign(t, { a: i, k: list[i].key, top: +list[i].top.toFixed(1), dy: 0, cov });
+  }
   // a new field at a spot on the page (x from the page centre, y from the top), pinned to the line there
   function addText(x, y, text = '') {
     snapshot();
     const t = { x, y, text, dy: 0 };
     const list = blocks();
-    if (list.length) { const i = lineAt(y, list); Object.assign(t, { a: i, k: list[i].key, top: +list[i].top.toFixed(1) }); }
+    pinText(t, list);
     texts.push(t);
     layer.append(makeBox(t));
     return t;
@@ -136,7 +143,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     const { t, moved } = tdrag; tdrag = null;
     if (!moved) return;
     const list = blocks();
-    if (list.length) { const i = lineAt(t.y, list); Object.assign(t, { a: i, k: list[i].key, top: +list[i].top.toFixed(1), dy: 0 }); }
+    pinText(t, list); relayout();
     scheduleSave();
   };
   layer.addEventListener('pointerup', endTextDrag);
@@ -149,7 +156,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     e.stopPropagation(); // typing here never reaches the note or the drawing keys
     if (e.key === 'Escape') { e.preventDefault(); const t = editing; stopEdit(); if (texts.includes(t)) select(t); }
   });
-  layer.addEventListener('input', () => { if (editing) { editing.text = editing.el.innerText.replace(/\n$/, ''); scheduleSave(); } });
+  layer.addEventListener('input', () => { if (editing) { editing.text = editing.el.innerText.replace(/\n$/, ''); scheduleSave(); relayout(); } });
   layer.addEventListener('focusout', (e) => { if (editing && e.target === editing.el) stopEdit(); });
   // a picked field: Delete removes it, Ctrl+C / Ctrl+V copy it, Enter types in it
   addEventListener('keydown', (e) => {
@@ -199,14 +206,24 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
   // the line a point belongs to: the last one that starts above it
   const lineAt = (y, list) => { let i = 0; list.forEach((b, k) => { if (b.top <= y + 2) i = k; }); return i; };
 
-  // pin a whole drawing (its points are where it is on the page right now) to the current layout
+  // the exact line (not a whole block or list) a point belongs to, as an index into list
+  const leafAt = (y, list) => { let i = -1; list.forEach((b, k) => { if (b.leaf !== false && b.top <= y + 2) i = k; }); return i < 0 ? lineAt(y, list) : i; };
+  // the lines from the anchor on (anchor included), one by one
+  const leavesFrom = (ai, list) => list.filter((b, k) => k >= ai && b.leaf !== false);
+
+  // pin a whole drawing (its points are where it is on the page right now) to the current layout.
+  // It remembers how many lines it lies over (cov): those stay under it (circling a word, notes in the margin…).
+  // The line after them must always start below the drawing, so anything you write there later
+  // is pushed down instead of disappearing under the ink. gap = the space that was there when you drew it.
   function pin(group, list, g) {
     const [, y0, , y1] = boxOf(group, false);
-    const i = lineAt(y0, list), b = list[i];
-    const beside = list.some((o) => !o.empty && o.top < y1 - 2 && o.bottom > y0 + 2);
-    let gap = null;
-    if (!beside) { const nb = list.find((o, k) => k > i && !o.empty); if (nb) gap = Math.round(Math.max(0, Math.min(24, nb.top + nb.room - y1))); }
-    for (const s of group) Object.assign(s, { a: i, k: b.key, top: +b.top.toFixed(1), dy: 0, g, gap });
+    const i = leafAt(y0, list), b = list[i];
+    const lines = leavesFrom(i, list);
+    let cov = lines.filter((o) => o.top < y1 - 2).length;
+    if (!cov) cov = 1;
+    const nb = lines[cov];
+    const gap = nb ? Math.round(Math.max(0, Math.min(24, nb.top - y1))) : 16;
+    for (const s of group) Object.assign(s, { a: i, k: b.key, top: +b.top.toFixed(1), dy: 0, g, gap, cov });
   }
   // find the drawing's line again (same first words, nearest to where it was), or fall back to its index
   function find(s, list) {
@@ -235,11 +252,36 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
       g++;
     }
   }
+  // drawings from before 0.5.7 inside a block or list were pinned to the whole block: pin them again
+  // to the exact line they're at now, with the new "text below gets pushed down" rule
+  function repinOld(list) {
+    const groups = new Map();
+    for (const s of strokes) if (s.g !== undefined && !s.cov) { if (!groups.has(s.g)) groups.set(s.g, []); groups.get(s.g).push(s); }
+    let changed = false;
+    for (const [g, ss] of groups) {
+      const b = list[find(ss[0], list)];
+      if (!b) continue;
+      const dy = b.top - ss[0].top; // where its line is now vs. when it was drawn
+      for (const s of ss) { s.pts = s.pts.map(([x, y]) => [x, +(y + dy).toFixed(1)]); s.dy = 0; s.fresh = true; }
+      pin(ss, list, g); changed = true;
+    }
+    for (const t of texts) {
+      if (t.a === undefined) continue;
+      const b = list[find(t, list)];
+      if (!b || t.cov) continue;
+      t.y = +(t.y + b.top - t.top).toFixed(1); t.dy = 0;
+      pinText(t, list);
+      changed = true;
+    }
+    if (changed) { render(); scheduleSave(); }
+  }
+
   let laidOut = false, lastRoom = '';
   function relayout() {
+    if (!strokes.length && !texts.length && !lastRoom) return; // nothing drawn here: no need to measure the page
     const list = blocks();
     if (!list.length || !note) return;
-    if (ready()) migrate(list);
+    if (ready()) { migrate(list); if (!laidOut) repinOld(list); }
     const groups = new Map(), room = new Map();
     for (const s of strokes) if (s.g !== undefined) { if (!groups.has(s.g)) groups.set(s.g, []); groups.get(s.g).push(s); }
     for (const ss of groups.values()) {
@@ -247,15 +289,21 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
       const dy = b ? b.top - s0.top : 0;
       for (const s of ss) if (Math.abs(dy - (s.dy || 0)) > 0.4) { s.dy = dy; s.el?.setAttribute('transform', `translate(0 ${dy.toFixed(1)})`); }
       if (s0.gap == null || !b) continue;
-      const k = list.findIndex((o, j) => j > ai && !o.empty);
-      if (k < 0) continue;
-      const need = Math.ceil(boxOf(ss)[3] + s0.gap - list[k].top);
-      if (need > 0) room.set(list[k].i ?? k, Math.max(room.get(list[k].i ?? k) || 0, need));
+      // the first line that isn't one the drawing lies over (drawings from before 0.5.7: the first line with text after it)
+      const nb = s0.cov ? leavesFrom(ai, list)[s0.cov] : list.find((o, j) => j > ai && !o.empty);
+      if (!nb) continue;
+      const need = Math.ceil(boxOf(ss)[3] + s0.gap - nb.top);
+      if (need > 0) room.set(nb.pos, Math.max(room.get(nb.pos) || 0, need));
     }
     for (const t of texts) {
       if (t.a === undefined || t === tdrag?.t) continue;
       const b = list[find(t, list)], dy = b ? b.top - t.top : 0;
       if (Math.abs(dy - (t.dy || 0)) > 0.4) { t.dy = dy; place(t); }
+      if (!t.cov || !b) continue;
+      const nb = leavesFrom(find(t, list), list)[t.cov];
+      if (!nb) continue;
+      const need = Math.ceil(t.y + dy + (t.el?.offsetHeight || 40) + 8 - nb.top);
+      if (need > 0) room.set(nb.pos, Math.max(room.get(nb.pos) || 0, need));
     }
     const key = [...room].join(';');
     if (key !== lastRoom) { lastRoom = key; makeRoom(room); }
@@ -275,7 +323,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     const lines = t.text.split('\n').map((l, i) => `<tspan x="${(x + 12).toFixed(1)}" dy="${i ? '1.4em' : '0'}">${esc(l)}</tspan>`).join('');
     return `<text x="${(x + 12).toFixed(1)}" y="${(y + 26).toFixed(1)}" fill="#fff" font-family="Inter, sans-serif" font-size="15" transform="translate(800,0)"`
       + ` data-x="${t.x}" data-y="${y.toFixed(1)}" data-text="${esc(t.text).replace(/\n/g, '&#10;')}"`
-      + (t.a !== undefined ? ` data-a="${t.a}" data-top="${(t.top + (t.dy || 0)).toFixed(1)}" data-k="${esc(t.k)}"` : '') + `>${lines}</text>\n`;
+      + (t.a !== undefined ? ` data-a="${t.a}" data-top="${(t.top + (t.dy || 0)).toFixed(1)}" data-k="${esc(t.k)}"${t.cov ? ` data-cov="${t.cov}"` : ''}` : '') + `>${lines}</text>\n`;
   };
 
   // file format: plain SVG, readable in any viewer
@@ -285,7 +333,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     return `<svg xmlns="${NS}" width="1600" height="${h}" style="background:#000">\n` +
       `<g transform="translate(800,0)" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">\n` +
       strokes.map((s) => `<path stroke-width="${s.w}" d="${pathD(s.pts)}"${s.dy ? ` transform="translate(0 ${s.dy.toFixed(1)})"` : ''} data-pts="${s.pts.map((p) => p.join(',')).join(' ')}"`
-        + (s.a !== undefined ? ` data-a="${s.a}" data-top="${s.top}" data-k="${esc(s.k)}"` : '') + (s.g !== undefined ? ` data-g="${s.g}"${s.gap != null ? ` data-gap="${s.gap}"` : ''}` : '') + '/>').join('\n') +
+        + (s.a !== undefined ? ` data-a="${s.a}" data-top="${s.top}" data-k="${esc(s.k)}"` : '') + (s.g !== undefined ? ` data-g="${s.g}"${s.gap != null ? ` data-gap="${s.gap}"` : ''}${s.cov ? ` data-cov="${s.cov}"` : ''}` : '') + '/>').join('\n') +
       `\n</g>\n` + texts.map(textSvg).join('') + `</svg>\n`;
   }
   function parse(text) {
@@ -294,7 +342,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
     texts = [...doc.querySelectorAll('text[data-text]')].map((n) => {
       const t = { x: +n.getAttribute('data-x'), y: +n.getAttribute('data-y'), text: n.getAttribute('data-text'), dy: 0 };
-      if (n.hasAttribute('data-a')) { t.a = +n.getAttribute('data-a'); t.top = +n.getAttribute('data-top'); t.k = n.getAttribute('data-k') || ''; }
+      if (n.hasAttribute('data-a')) { t.a = +n.getAttribute('data-a'); t.top = +n.getAttribute('data-top'); t.k = n.getAttribute('data-k') || ''; t.cov = +n.getAttribute('data-cov') || 0; }
       return t;
     });
     return [...doc.querySelectorAll('path[data-pts]')].map((p) => {
@@ -303,7 +351,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
         pts: p.getAttribute('data-pts').trim().split(/\s+/).map((xy) => xy.split(',').map(Number)),
       };
       if (p.hasAttribute('data-a')) { s.a = +p.getAttribute('data-a'); s.top = +p.getAttribute('data-top'); s.k = p.getAttribute('data-k') || ''; }
-      if (p.hasAttribute('data-g')) { s.g = +p.getAttribute('data-g'); s.gap = p.hasAttribute('data-gap') ? +p.getAttribute('data-gap') : null; }
+      if (p.hasAttribute('data-g')) { s.g = +p.getAttribute('data-g'); s.gap = p.hasAttribute('data-gap') ? +p.getAttribute('data-gap') : null; s.cov = +p.getAttribute('data-cov') || 0; }
       else s.fresh = true;
       return s;
     });

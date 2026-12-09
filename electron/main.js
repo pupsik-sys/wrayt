@@ -33,7 +33,22 @@ let vault = null;
 async function readJSON(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return fallback; }
 }
-const writeJSON = (file, data) => fs.writeFile(file, JSON.stringify(data, null, 2));
+// Safe saving: one write at a time per file, and each one goes to a temporary file first that then
+// replaces the real one. Two saves at once (or a crash in the middle) can never leave a file half-written.
+// pending = writes still running, so quitting waits for them.
+const queues = new Map(), pending = new Set();
+function writeSafe(file, data) {
+  const next = (queues.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, data);
+    try { await fs.rename(tmp, file); }
+    catch { await fs.writeFile(file, data); await fs.unlink(tmp).catch(() => {}); } // file locked (sync tools, antivirus): write in place
+  });
+  queues.set(file, next); pending.add(next);
+  next.catch(() => {}).finally(() => { pending.delete(next); if (queues.get(file) === next) queues.delete(file); });
+  return next;
+}
+const writeJSON = (file, data) => writeSafe(file, JSON.stringify(data, null, 2));
 
 // keep every path inside the vault
 function inVault(name) {
@@ -107,7 +122,7 @@ ipcMain.handle('notes:list', async () => {
 ipcMain.handle('notes:read', (_, name) => fs.readFile(inVault(noteName(name) + '.md'), 'utf8'));
 ipcMain.handle('notes:write', (_, name, text) => {
   if (typeof text !== 'string' || text.length > MAX_NOTE) throw new Error('Bad note text');
-  return fs.writeFile(inVault(noteName(name) + '.md'), text);
+  return writeSafe(inVault(noteName(name) + '.md'), text);
 });
 
 ipcMain.handle('notes:create', async (_, wanted) => {
@@ -141,7 +156,7 @@ ipcMain.handle('drawing:write', async (_, name, svg) => {
   if (!svg) { try { await fs.unlink(drawingPath(name)); } catch {} return; }
   if (typeof svg !== 'string' || svg.length > MAX_NOTE || !svg.startsWith('<svg')) throw new Error('Bad drawing');
   await fs.mkdir(path.join(vault, 'drawings'), { recursive: true });
-  await fs.writeFile(drawingPath(name), svg);
+  await writeSafe(drawingPath(name), svg);
 });
 
 require('./fonts')(() => vault);
@@ -326,3 +341,10 @@ app.whenReady().then(() => {
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());
+// a save still being written when you quit: finish it first (at most 3 s)
+let quitting = false;
+app.on('before-quit', (e) => {
+  if (quitting || !pending.size) return;
+  e.preventDefault(); quitting = true;
+  Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, 3000))]).then(() => app.quit());
+});

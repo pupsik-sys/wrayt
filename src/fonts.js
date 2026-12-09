@@ -1,4 +1,6 @@
 import { isolateLine } from './lines.js';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 // Font toolbar, picker and library.
 // Selected text → that text gets the font. Nothing selected → the whole note gets it.
 const BUILTIN = ['Inter', 'Georgia', 'Times New Roman', 'Segoe UI', 'Arial', 'Courier New'];
@@ -91,11 +93,46 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     updateLabel();
   }
 
+  /* ---- live preview: while you move through the list, the text shows the font before you pick it ---- */
+  // (a decoration, so nothing in the note changes until you press Enter / click; Esc puts it all back)
+  const pvKey = new PluginKey('fontPreview');
+  editor.registerPlugin(new Plugin({
+    key: pvKey,
+    state: { init: () => DecorationSet.empty, apply: (tr, set) => (tr.getMeta(pvKey) !== undefined ? tr.getMeta(pvKey) : set.map(tr.mapping, tr.doc)) },
+    props: { decorations: (st) => pvKey.getState(st) },
+  }));
+  let previewing = false;
+  function preview(family) {
+    const { state, view } = editor;
+    if (!family) {
+      if (!previewing) return;
+      previewing = false;
+      view.dispatch(state.tr.setMeta(pvKey, DecorationSet.empty).setMeta('addToHistory', false));
+      applyNoteFont();
+      return;
+    }
+    previewing = true;
+    document.documentElement.style.setProperty('--fp-font', stack(family));
+    const sel = state.selection, decos = [];
+    page.style.fontFamily = stack(noteFont());
+    if (!sel.empty) decos.push(Decoration.inline(sel.from, sel.to, { class: 'fp-preview' }));
+    else if (scope === 'line' && sel.$from.depth >= 1) decos.push(Decoration.node(sel.$from.before(), sel.$from.after(), { class: 'fp-preview' }));
+    else page.style.fontFamily = stack(family); // whole note
+    view.dispatch(state.tr.setMeta(pvKey, DecorationSet.create(state.doc, decos)).setMeta('addToHistory', false));
+  }
+
   /* ---- Ctrl+F: the picker opens right at your cursor ---- */
-  const refreshBar = () => {};
+  const refreshBar = () => { if ($('fontPick').classList.contains('hidden')) preview(null); };
   let pick = -1; // highlighted font (keyboard)
   const rows = () => [...$('fpList').querySelectorAll('[data-font]')];
-  const paintPick = () => rows().forEach((d, i) => { d.classList.toggle('sel', i === pick); if (i === pick) d.scrollIntoView({ block: 'nearest' }); });
+  const paintPick = () => rows().forEach((d, i) => {
+    d.classList.toggle('sel', i === pick);
+    if (i === pick) { d.scrollIntoView({ block: 'nearest' }); preview(d.dataset.font); }
+  });
+  $('fpList').addEventListener('mouseover', (e) => {
+    const d = e.target.closest('[data-font]'); if (!d) return;
+    const i = rows().indexOf(d); if (i !== pick) { pick = i; paintPick(); }
+  });
 
   /* ---- picker ---- */
   function showPicker() {
