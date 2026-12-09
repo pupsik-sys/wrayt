@@ -20,6 +20,7 @@ import { createSlash, heading } from './slash.js';
 import { IndentParagraph, WordKeys, WordBackspace } from './keys.js';
 import { ClickToWrite } from './clicks.js';
 import { createFinder } from './finder.js';
+import { nameKey, LOOKALIKE } from './names.js';
 import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
 import TextStyle from '@tiptap/extension-text-style';
@@ -34,7 +35,7 @@ let current = null;      // open note name
 let settings = {};
 let saveTimer = null, loading = false;
 
-const noteExists = (n) => notes.some((x) => x.name.toLowerCase() === n.trim().toLowerCase());
+const noteExists = (n) => notes.some((x) => nameKey(x.name) === nameKey(n));
 
 /* ---------- editor ---------- */
 const LINK_RE = /\[\[([^\]\n]+)\]\]/g;
@@ -410,7 +411,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.started) { 
 async function openNote(name) {
   if (saveTimer) await save();
   if (spotT) spotNow();
-  let n = notes.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  let n = notes.find((x) => nameKey(x.name) === nameKey(name));
   if (!n) { name = await api.create(name); await refresh(); n = notes.find((x) => x.name === name); }
   current = n.name;
   draw.off();
@@ -445,7 +446,10 @@ async function renameCurrent() {
   if (name === old) { $('title').value = old; flash('A note with that name already exists'); return; }
   current = name; draw.rename(name); settings.last = name; api.setSettings(settings);
   // keep links pointing at the renamed note
-  const re = new RegExp(`\\[\\[${old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\]|#])`, 'gi');
+  // (a link may be typed with the real character, e.g. [[ws26/27]] for the note "ws26∕27")
+  const back = Object.fromEntries(Object.entries(LOOKALIKE).map(([a, b]) => [b, a]));
+  const pat = [...old].map((c) => (back[c] ? `[${c}\\${back[c]}]` : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+  const re = new RegExp(`\\[\\[${pat}(?=[\\]|#])`, 'gi');
   for (const n of notes) {
     if (n.name === old || !re.test(n.text)) continue;
     re.lastIndex = 0;
@@ -478,13 +482,13 @@ function checkLinkPop() {
   if (!m) return hidePop();
   if (pop.query !== m[1]) pop.sel = 0;
   pop.query = m[1];
-  const typed = m[1].trim(), q = typed.toLowerCase();
+  const typed = m[1].trim(), q = nameKey(typed);
   const others = notes.filter((n) => n.name !== current);
   // best matches first: starts-with, then contains
-  const starts = others.filter((n) => n.name.toLowerCase().startsWith(q));
-  const contains = others.filter((n) => !n.name.toLowerCase().startsWith(q) && n.name.toLowerCase().includes(q));
+  const starts = others.filter((n) => nameKey(n.name).startsWith(q));
+  const contains = others.filter((n) => !nameKey(n.name).startsWith(q) && nameKey(n.name).includes(q));
   const items = [...starts, ...contains].slice(0, 80).map((n) => n.name);
-  const exact = items.some((n) => n.toLowerCase() === q);
+  const exact = items.some((n) => nameKey(n) === q);
   // a brand-new name goes first, unless an existing note starts with what you typed
   if (typed && !exact) starts.length ? items.push({ create: typed }) : items.unshift({ create: typed });
   pop.items = items; pop.sel = Math.min(pop.sel, items.length - 1); pop.open = items.length > 0;
@@ -519,8 +523,8 @@ $('linkPop').addEventListener('wheel', (e) => e.stopPropagation(), { passive: tr
 // one note per new link, however it was made (popup or typing ]] yourself)
 const making = new Map();
 function ensureNote(name) {
-  const key = name.trim().toLowerCase();
-  if (!key || notes.some((n) => n.name.toLowerCase() === key)) return Promise.resolve(null);
+  const key = nameKey(name);
+  if (!key || notes.some((n) => nameKey(n.name) === key)) return Promise.resolve(null);
   if (!making.has(key)) making.set(key, (async () => {
     try {
       await save();

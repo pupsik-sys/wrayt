@@ -41,7 +41,11 @@ function inVault(name) {
   if (!vault || !p.startsWith(path.resolve(vault) + path.sep)) throw new Error('Path outside vault');
   return p;
 }
-const safeName = (n) => String(n || 'Untitled').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/^\.+/, '').trim().slice(0, 150) || 'Untitled';
+// characters Windows doesn't allow in file names become look-alikes (same list as src/names.js),
+// so a note called "ws26/27" keeps reading that way and its [[link]] still finds it
+const LOOKALIKE = { '/': '∕', '\\': '⧵', ':': '꞉', '*': '∗', '?': '？', '"': '″', '<': '‹', '>': '›', '|': 'ǀ' };
+const safeName = (n) => String(n || 'Untitled').replace(/[\\/:*?"<>|]/g, (c) => LOOKALIKE[c]).replace(/[\u0000-\u001f]/g, '')
+  .replace(/^\.+/, '').trim().slice(0, 150) || 'Untitled';
 // a note name the page sends must already be a clean name (no paths, no ':' streams, no '..')
 function noteName(n) {
   if (typeof n !== 'string' || !n || n !== safeName(n)) throw new Error('Bad note name');

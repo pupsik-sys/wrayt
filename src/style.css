@@ -490,3 +490,16 @@ body.dot-cursor-on .dot-cursor{display:block}
 .ex-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ex-go{width:100%;margin-top:12px}
 .ex-go:disabled{opacity:.35;cursor:default}
+
+/* text fields on the drawing layer: very quiet glass */
+#inkText{position:absolute;top:0;left:0;width:100%;height:0;z-index:3;pointer-events:none}
+.ink-text{position:absolute;pointer-events:auto;min-width:40px;max-width:380px;padding:8px 12px;border-radius:12px;
+  background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05);color:rgba(255,255,255,.88);font-size:15px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
+  cursor:default;user-select:none;outline:none;transition:border-color .2s,box-shadow .2s,background .2s}
+.ink-text:hover{border-color:rgba(255,255,255,.14)}
+.ink-text.sel{border-color:rgba(255,255,255,.32);box-shadow:0 0 0 1px rgba(255,255,255,.08),0 0 18px rgba(255,255,255,.07)}
+.ink-text.editing{cursor:text;user-select:text;background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.22)}
+.ink-text:empty::before{content:'Type…';color:rgba(255,255,255,.28)}
+body.drawing #ink[data-tool="text"]{cursor:text}
+@media print{.ink-text{backdrop-filter:none;border-color:rgba(255,255,255,.08);box-shadow:none}}

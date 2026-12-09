@@ -1,3 +1,4 @@
+import { nameKey } from './names.js';
 // Universe: notes as stars in a dim galaxy, [[links]] as faint lines.
 // Star size = glow magnitude. Auto from connection count, or manual override.
 // Drag a star to move it (connected stars follow on elastic strings); drop it onto another star to connect them.
@@ -119,7 +120,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
 
   function setData(notes, manualSizes, parentMap = {}) {
     manual = manualSizes || {};
-    const idx = new Map(notes.map((n, i) => [n.name.toLowerCase(), i]));
+    const idx = new Map(notes.map((n, i) => [nameKey(n.name), i]));
     N = notes.map((n) => {
       const p = pos.get(n.name) || { x: (Math.random() - 0.5) * 500, y: (Math.random() - 0.5) * 500 };
       return { n: n.name, x: p.x, y: p.y, vx: 0, vy: 0, ph: Math.random() * 6.28, deg: 0, v: hash(n.name) };
@@ -132,10 +133,10 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
       seen.add(key); links.push({ a, b }); N[a].deg++; N[b].deg++;
     };
     notes.forEach((n, a) => {
-      for (const m of n.text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) add(a, idx.get(m[1].trim().toLowerCase()));
+      for (const m of n.text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) add(a, idx.get(nameKey(m[1])));
     });
     // subnotes are always connected to their parent
-    for (const [child, parent] of Object.entries(parentMap)) add(idx.get(child.toLowerCase()), idx.get(String(parent).toLowerCase()));
+    for (const [child, parent] of Object.entries(parentMap)) add(idx.get(nameKey(child)), idx.get(nameKey(String(parent))));
   }
 
   const toW = (x, y) => ({ x: (x - W() / 2) / cam.z + cam.x, y: (y - H() / 2) / cam.z + cam.y });

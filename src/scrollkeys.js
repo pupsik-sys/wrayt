@@ -12,7 +12,7 @@ export function smoothReveal(scroll) {
     const d = target - scroll.scrollTop;
     if (Math.abs(d) < 0.6) { scroll.scrollTop = target; target = null; return; }
     const before = scroll.scrollTop;
-    scroll.scrollTop += d * 0.16;
+    scroll.scrollTop += d * 0.075;
     if (scroll.scrollTop === before) { target = null; return; } // hit the top/bottom
     raf = requestAnimationFrame(tick);
   }
@@ -38,7 +38,7 @@ export function smoothReveal(scroll) {
 
 export function createKeyScroll({ scroll, editor, busy }) {
   let dir = 0, v = 0, raf = 0;
-  const MAX = 14, ACCEL = 0.7, BRAKE = 0.9; // eases in while held, glides out after, like a slow wheel
+  const MAX = 8, ACCEL = 0.3, BRAKE = 0.94; // eases in while held, glides out after, like a slow wheel
 
   const typing = () => {
     const a = document.activeElement;
@@ -55,18 +55,35 @@ export function createKeyScroll({ scroll, editor, busy }) {
   }
   const go = () => { if (!raf) raf = requestAnimationFrame(tick); };
 
+  // a screen at a time (PgUp/PgDn/Space/Home/End): eases out slowly instead of the browser's quick jump
+  let to = null, graf = 0;
+  function glide() {
+    graf = 0;
+    if (to === null) return;
+    const d = to - scroll.scrollTop, before = scroll.scrollTop;
+    if (Math.abs(d) < 0.6) { scroll.scrollTop = to; to = null; return; }
+    scroll.scrollTop += Math.sign(d) * Math.min(Math.abs(d) * 0.06, 22);
+    if (scroll.scrollTop === before) { to = null; return; }
+    graf = requestAnimationFrame(glide);
+  }
+  const glideBy = (dy) => {
+    to = Math.max(0, Math.min(scroll.scrollHeight - scroll.clientHeight, (to ?? scroll.scrollTop) + dy));
+    if (!graf) graf = requestAnimationFrame(glide);
+  };
+  addEventListener('wheel', () => { to = null; }, { passive: true });
+
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || typing() || busy()) return;
     const page = scroll.clientHeight * 0.85;
     switch (e.key) {
       case 'ArrowDown': case 'ArrowUp':
         e.preventDefault(); dir = e.key === 'ArrowDown' ? 1 : -1;
-        if (!e.repeat && Math.sign(v) !== dir) v = dir * 4.5; // a single tap still moves about two lines
+        if (!e.repeat && Math.sign(v) !== dir) v = dir * 3; // a single tap still glides about two lines
         go(); break;
       case 'PageDown': case 'PageUp': case ' ':
-        e.preventDefault(); scroll.scrollBy({ top: (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) ? -page : page, behavior: 'smooth' }); break;
-      case 'Home': e.preventDefault(); scroll.scrollTo({ top: 0, behavior: 'smooth' }); break;
-      case 'End': e.preventDefault(); scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' }); break;
+        e.preventDefault(); glideBy((e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) ? -page : page); break;
+      case 'Home': e.preventDefault(); to = null; glideBy(-scroll.scrollTop); break;
+      case 'End': e.preventDefault(); to = null; glideBy(scroll.scrollHeight); break;
       case 'Enter': e.preventDefault(); editor.view.focus(); break;
     }
   });

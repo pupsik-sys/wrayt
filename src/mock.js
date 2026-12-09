@@ -1,4 +1,6 @@
 // In-memory stand-in for the desktop file API, so the UI can be previewed in a plain browser.
+import { fileName } from './names.js';
+
 export function mockApi() {
   const files = new Map(Object.entries({
     'Field notes': '## Today\n\nMost good ideas start with [[curiosity]]. The rest is [[practice]].\n\nSee also [[reading list]] and [[the night sky]].',
@@ -21,8 +23,8 @@ export function mockApi() {
     list: async () => [...files].map(([name, text], i) => ({ name, text, mtime: -i })),
     read: async (n) => files.get(n) ?? '',
     write: async (n, t) => void files.set(n, t),
-    create: async (n) => { let name = n, i = 2; while (files.has(name)) name = `${n} ${i++}`; files.set(name, ''); return name; },
-    rename: async (a, b) => { if (files.has(b)) return a; files.set(b, files.get(a)); files.delete(a); return b; },
+    create: async (n) => { n = fileName(n).trim() || 'Untitled'; let name = n, i = 2; while (files.has(name)) name = `${n} ${i++}`; files.set(name, ''); return name; },
+    rename: async (a, b) => { b = fileName(b).trim(); if (files.has(b)) return a; files.set(b, files.get(a)); files.delete(a); return b; },
     trash: async (n) => void files.delete(n),
     readDrawing: async (n) => drawings.get(n) ?? null,
     writeDrawing: async (n, s) => void (s ? drawings.set(n, s) : drawings.delete(n)),

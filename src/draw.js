@@ -14,14 +14,20 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
   svg.appendChild(g);
   scroll.appendChild(svg);
 
+  // text fields (the T tool): small glass boxes you type in, pinned to a line like drawings
+  const layer = document.createElement('div');
+  layer.id = 'inkText';
+  scroll.appendChild(layer);
+
   const bar = document.getElementById('drawBar');
-  let strokes = [], history = [], note = null, active = false, tool = 'pen', size = 1, cur = null, saveT = null;
+  let strokes = [], texts = [], history = [], note = null, active = false, tool = 'pen', size = 1, cur = null, saveT = null;
 
   const center = () => scroll.clientWidth / 2;
   function fit() {
     svg.setAttribute('width', scroll.clientWidth);
     svg.setAttribute('height', Math.max(scroll.scrollHeight, page.offsetHeight));
     g.setAttribute('transform', `translate(${center()},0)`);
+    texts.forEach(place);
     relayout();
   }
   new ResizeObserver(fit).observe(page);
@@ -45,7 +51,136 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     s.el = p;
     return p;
   }
-  function render() { g.replaceChildren(...strokes.map(makePath)); }
+  function render() { g.replaceChildren(...strokes.map(makePath)); renderTexts(); }
+
+  /* ---- text fields ---- */
+  let selected = null, editing = null, clip = null, tdrag = null;
+  const place = (t) => { if (!t.el) return; t.el.style.left = center() + t.x + 'px'; t.el.style.top = t.y + (t.dy || 0) + 'px'; };
+  function makeBox(t) {
+    const el = document.createElement('div');
+    el.className = 'ink-text' + (t === selected ? ' sel' : '');
+    el.textContent = t.text;
+    el.spellcheck = false;
+    t.el = el; el._t = t; place(t);
+    return el;
+  }
+  function renderTexts() {
+    if (editing && !texts.includes(editing)) editing = null;
+    if (selected && !texts.includes(selected)) selected = null;
+    layer.replaceChildren(...texts.map((t) => (t === editing && t.el ? t.el : makeBox(t))));
+  }
+  function select(t) {
+    selected = t;
+    texts.forEach((o) => o.el?.classList.toggle('sel', o === t));
+  }
+  function edit(t) {
+    if (editing && editing !== t) stopEdit();
+    select(t); editing = t;
+    const el = t.el;
+    el.contentEditable = 'plaintext-only';
+    el.classList.add('editing');
+    el.focus();
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  }
+  function stopEdit() {
+    const t = editing; if (!t) return;
+    editing = null;
+    t.el.contentEditable = 'false'; t.el.classList.remove('editing');
+    const text = t.el.innerText.replace(/\n$/, '');
+    if (!text.trim()) { texts = texts.filter((o) => o !== t); if (selected === t) selected = null; t.el.remove(); }
+    else if (text !== t.text) { t.text = text; }
+    scheduleSave();
+  }
+  // a new field at a spot on the page (x from the page centre, y from the top), pinned to the line there
+  function addText(x, y, text = '') {
+    snapshot();
+    const t = { x, y, text, dy: 0 };
+    const list = blocks();
+    if (list.length) { const i = lineAt(y, list); Object.assign(t, { a: i, k: list[i].key, top: +list[i].top.toFixed(1) }); }
+    texts.push(t);
+    layer.append(makeBox(t));
+    return t;
+  }
+  function removeText(t) {
+    snapshot();
+    texts = texts.filter((o) => o !== t);
+    if (selected === t) selected = null;
+    t.el?.remove(); scheduleSave();
+  }
+  // where a field is now (with its line's shift), as a plain spot on the page
+  const at = (t) => [t.x, +(t.y + (t.dy || 0)).toFixed(1)];
+
+  layer.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.ink-text'); if (!el || e.button !== 0) return;
+    const t = el._t;
+    if (t === editing) return; // clicks inside the text you're typing in stay normal
+    e.preventDefault(); e.stopPropagation();
+    if (editing) stopEdit();
+    select(t);
+    document.activeElement?.blur?.();
+    tdrag = { t, sx: e.clientX, sy: e.clientY, x: t.x, y: t.y + (t.dy || 0), moved: false };
+    el.setPointerCapture(e.pointerId);
+  });
+  layer.addEventListener('pointermove', (e) => {
+    if (!tdrag) return;
+    const dx = e.clientX - tdrag.sx, dy = e.clientY - tdrag.sy;
+    if (!tdrag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!tdrag.moved) { tdrag.moved = true; snapshot(); }
+    const t = tdrag.t;
+    t.x = +(tdrag.x + dx).toFixed(1); t.y = +(tdrag.y + dy).toFixed(1); t.dy = 0;
+    place(t);
+  });
+  const endTextDrag = () => {
+    if (!tdrag) return;
+    const { t, moved } = tdrag; tdrag = null;
+    if (!moved) return;
+    const list = blocks();
+    if (list.length) { const i = lineAt(t.y, list); Object.assign(t, { a: i, k: list[i].key, top: +list[i].top.toFixed(1), dy: 0 }); }
+    scheduleSave();
+  };
+  layer.addEventListener('pointerup', endTextDrag);
+  layer.addEventListener('pointercancel', endTextDrag);
+  // clicks in a field are the field's own (the page would otherwise move the note's cursor there)
+  layer.addEventListener('mousedown', (e) => { if (e.target.closest('.ink-text')) e.stopPropagation(); });
+  layer.addEventListener('dblclick', (e) => { const el = e.target.closest('.ink-text'); if (el) { e.preventDefault(); edit(el._t); } });
+  layer.addEventListener('keydown', (e) => {
+    if (!editing) return;
+    e.stopPropagation(); // typing here never reaches the note or the drawing keys
+    if (e.key === 'Escape') { e.preventDefault(); const t = editing; stopEdit(); if (texts.includes(t)) select(t); }
+  });
+  layer.addEventListener('input', () => { if (editing) { editing.text = editing.el.innerText.replace(/\n$/, ''); scheduleSave(); } });
+  layer.addEventListener('focusout', (e) => { if (editing && e.target === editing.el) stopEdit(); });
+  // a picked field: Delete removes it, Ctrl+C / Ctrl+V copy it, Enter types in it
+  addEventListener('keydown', (e) => {
+    if (!selected || editing || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
+    const k = e.key.toLowerCase();
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); removeText(selected); }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); edit(selected); }
+    else if (e.key === 'Escape' && !active) { select(null); }
+    else if (e.ctrlKey && k === 'c') {
+      e.preventDefault(); e.stopPropagation();
+      clip = { text: selected.text, at: at(selected) };
+      navigator.clipboard?.writeText(selected.text).catch(() => {});
+      flash('Text field copied');
+    } else if (e.ctrlKey && k === 'x') {
+      e.preventDefault(); e.stopPropagation();
+      clip = { text: selected.text, at: at(selected) };
+      navigator.clipboard?.writeText(selected.text).catch(() => {});
+      removeText(selected);
+    }
+  }, true);
+  // Ctrl+V with a copied field (and nothing else being typed in): a copy appears a little below the original
+  addEventListener('keydown', (e) => {
+    if (!clip || !e.ctrlKey || e.key.toLowerCase() !== 'v' || editing) return;
+    if (!active && !selected) return; // otherwise Ctrl+V pastes into the note as usual
+    e.preventDefault(); e.stopPropagation();
+    clip.at = [clip.at[0] + 16, clip.at[1] + 16];
+    const t = addText(clip.at[0], clip.at[1], clip.text);
+    select(t); scheduleSave();
+  }, true);
+  // clicking anywhere else lets go of the picked field
+  addEventListener('pointerdown', (e) => { if (selected && !e.target.closest?.('.ink-text')) select(null); }, true);
 
   /* ---- pinning drawings to the text ---- */
   // Strokes drawn close together are one drawing (same g) and always move together. A drawing is
@@ -117,25 +252,51 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
       const need = Math.ceil(boxOf(ss)[3] + s0.gap - list[k].top);
       if (need > 0) room.set(list[k].i ?? k, Math.max(room.get(list[k].i ?? k) || 0, need));
     }
+    for (const t of texts) {
+      if (t.a === undefined || t === tdrag?.t) continue;
+      const b = list[find(t, list)], dy = b ? b.top - t.top : 0;
+      if (Math.abs(dy - (t.dy || 0)) > 0.4) { t.dy = dy; place(t); }
+    }
     const key = [...room].join(';');
     if (key !== lastRoom) { lastRoom = key; makeRoom(room); }
     if (!laidOut && ready()) { laidOut = true; if (strokes.some((s) => s.fresh)) scheduleSave(); }
   }
 
 
+  // lowest point of the drawings and text fields on the page
+  function bottomOf() {
+    const ys = strokes.flatMap((s) => s.pts.map((p) => p[1] + (s.dy || 0)));
+    for (const t of texts) ys.push(t.y + (t.dy || 0) + (t.el?.offsetHeight || 40));
+    return ys.length ? Math.max(...ys) : 0;
+  }
+  // a text field in the file: an SVG <text> any viewer shows, with the exact text and its pin in data-
+  const textSvg = (t) => {
+    const x = t.x, y = t.y + (t.dy || 0);
+    const lines = t.text.split('\n').map((l, i) => `<tspan x="${(x + 12).toFixed(1)}" dy="${i ? '1.4em' : '0'}">${esc(l)}</tspan>`).join('');
+    return `<text x="${(x + 12).toFixed(1)}" y="${(y + 26).toFixed(1)}" fill="#fff" font-family="Inter, sans-serif" font-size="15" transform="translate(800,0)"`
+      + ` data-x="${t.x}" data-y="${y.toFixed(1)}" data-text="${esc(t.text).replace(/\n/g, '&#10;')}"`
+      + (t.a !== undefined ? ` data-a="${t.a}" data-top="${(t.top + (t.dy || 0)).toFixed(1)}" data-k="${esc(t.k)}"` : '') + `>${lines}</text>\n`;
+  };
+
   // file format: plain SVG, readable in any viewer
   function serialize() {
-    if (!strokes.length) return '';
-    const h = Math.ceil(Math.max(...strokes.flatMap((s) => s.pts.map((p) => p[1] + (s.dy || 0))))) + 40;
+    if (!strokes.length && !texts.length) return '';
+    const h = Math.ceil(bottomOf()) + 80;
     return `<svg xmlns="${NS}" width="1600" height="${h}" style="background:#000">\n` +
       `<g transform="translate(800,0)" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">\n` +
       strokes.map((s) => `<path stroke-width="${s.w}" d="${pathD(s.pts)}"${s.dy ? ` transform="translate(0 ${s.dy.toFixed(1)})"` : ''} data-pts="${s.pts.map((p) => p.join(',')).join(' ')}"`
         + (s.a !== undefined ? ` data-a="${s.a}" data-top="${s.top}" data-k="${esc(s.k)}"` : '') + (s.g !== undefined ? ` data-g="${s.g}"${s.gap != null ? ` data-gap="${s.gap}"` : ''}` : '') + '/>').join('\n') +
-      `\n</g>\n</svg>\n`;
+      `\n</g>\n` + texts.map(textSvg).join('') + `</svg>\n`;
   }
   function parse(text) {
+    texts = [];
     if (!text) return [];
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    texts = [...doc.querySelectorAll('text[data-text]')].map((n) => {
+      const t = { x: +n.getAttribute('data-x'), y: +n.getAttribute('data-y'), text: n.getAttribute('data-text'), dy: 0 };
+      if (n.hasAttribute('data-a')) { t.a = +n.getAttribute('data-a'); t.top = +n.getAttribute('data-top'); t.k = n.getAttribute('data-k') || ''; }
+      return t;
+    });
     return [...doc.querySelectorAll('path[data-pts]')].map((p) => {
       const s = {
         w: +p.getAttribute('stroke-width') || SIZES[1],
@@ -153,7 +314,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     if (note) api.writeDrawing(note, serialize());
   }
   const scheduleSave = () => { clearTimeout(saveT); saveT = setTimeout(save, 500); };
-  const snapshot = () => { history.push(strokes.slice()); if (history.length > 100) history.shift(); };
+  const snapshot = () => { history.push({ strokes: strokes.slice(), texts: texts.map((t) => ({ ...t, el: null })) }); if (history.length > 100) history.shift(); };
 
   function point(e) {
     const r = scroll.getBoundingClientRect();
@@ -175,6 +336,12 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
   svg.addEventListener('pointerdown', (e) => {
     if (!active || e.button !== 0) return;
     svg.setPointerCapture(e.pointerId);
+    if (tool === 'text') {
+      e.preventDefault();
+      const [x, y] = point(e);
+      edit(addText(x, y - 12));
+      return;
+    }
     snapshot();
     if (tool === 'eraser') { cur = { erasing: true, changed: eraseAt(point(e)) }; return; }
     cur = { w: SIZES[size], pts: [point(e)] };
@@ -219,11 +386,12 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
   }
   function undo() {
     if (!history.length) return;
-    strokes = history.pop(); render(); relayout(); scheduleSave();
+    if (editing) stopEdit();
+    const h = history.pop(); strokes = h.strokes; texts = h.texts; render(); relayout(); scheduleSave();
   }
   function clear() {
-    if (!strokes.length) return;
-    snapshot(); strokes = []; render(); relayout(); scheduleSave();
+    if (!strokes.length && !texts.length) return;
+    snapshot(); strokes = []; texts = []; render(); relayout(); scheduleSave();
     flash('Cleared — Ctrl+Z to undo');
   }
   function setActive(on) {
@@ -231,6 +399,7 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     document.body.classList.toggle('drawing', on);
     bar.classList.toggle('show', on);
     if (on) { fit(); document.activeElement?.blur(); }
+    else if (editing) stopEdit();
   }
 
   bar.addEventListener('mousedown', (e) => e.preventDefault());
@@ -243,11 +412,12 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     if (b.dataset.act === 'done') setActive(false);
   });
   addEventListener('keydown', (e) => {
-    if (!active) return;
+    if (!active || editing) return;
     if (e.key === 'Escape') { e.preventDefault(); setActive(false); }
     else if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
     else if (e.key.toLowerCase() === 'e') setTool('eraser');
     else if (e.key.toLowerCase() === 'p') setTool('pen');
+    else if (e.key.toLowerCase() === 't' && !e.ctrlKey) setTool('text');
     else if (['1', '2', '3'].includes(e.key)) setSize(+e.key - 1);
   }, true);
 
@@ -259,13 +429,13 @@ export function createDraw({ scroll, page, api, flash, blocks = () => [], ready 
     off: () => setActive(false),
     async load(name) {
       if (saveT) save();
-      note = name; history = []; laidOut = false; lastRoom = '';
+      note = name; history = []; laidOut = false; lastRoom = ''; selected = editing = null;
       strokes = parse(await api.readDrawing(name));
       render(); // pinned to the text once the note's text is on the page (relayout)
     },
     flush: () => { if (saveT) save(); },
     relayout: () => fit(),
-    bottom: () => (strokes.length ? Math.max(...strokes.flatMap((s) => s.pts.map((p) => p[1] + (s.dy || 0)))) : 0),
+    bottom: () => bottomOf(),
     rename(name) { note = name; },
   };
 }
