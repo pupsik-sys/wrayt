@@ -3,12 +3,13 @@ import { isolateLine } from './lines.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export function createSlash({ editor, el, commands }) {
+export function createSlash({ getEditor, el, commands }) {
   // commands: [{ key, label, hint, run(editor, caretRect) }]
   let st = { open: false, items: [], sel: 0, query: '', from: 0 };
   let dismissedAt = -1;
 
   function check() {
+    const editor = getEditor();
     const { $from, empty } = editor.state.selection;
     if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code) return hide();
     const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 40), $from.parentOffset, '\n', '\0');
@@ -31,6 +32,7 @@ export function createSlash({ editor, el, commands }) {
   function hide() { st.open = false; el.classList.add('hidden'); }
 
   function pick(i) {
+    const editor = getEditor();
     const c = st.items[i]; if (!c) return;
     const to = editor.state.selection.from;
     editor.chain().focus().deleteRange({ from: st.from, to }).run();

@@ -1,6 +1,6 @@
 import { isolateLine } from './lines.js';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { fontPreviewKey as pvKey } from './editor.js';
 // Font toolbar, picker and library.
 // Selected text → that text gets the font. Nothing selected → the whole note gets it.
 const BUILTIN = ['Inter', 'Georgia', 'Times New Roman', 'Segoe UI', 'Arial', 'Courier New'];
@@ -11,7 +11,11 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export const cssFamily = (f) => (/^[a-z][a-z ]*$/i.test(f) ? f : `"${f.replace(/"/g, '')}"`);
 const stack = (f) => `${cssFamily(f)}, Inter, system-ui, sans-serif`;
 
-export function createFonts({ api, editor, getNote, getSettings, saveSettings, flash, page, openSettings }) {
+export const fontStack = stack;
+
+// getEditor: the editor you're typing in right now (the note, or a text on a canvas)
+// target: what "the whole note" means there → { id, el, label, get(), set(family) }; the font shows on el
+export function createFonts({ api, getEditor, target, canOpen = () => true, getSettings, saveSettings, flash, openSettings }) {
   let installed = [];          // family names from the vault
   let catalog = null, cat = 'all', shown = 60;
   let removable = new Set();
@@ -34,38 +38,35 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
   }
 
   /* ---- note font ---- */
-  const noteFont = () => getSettings().noteFonts?.[getNote()] || 'Inter';
-  function applyNoteFont() { page.style.fontFamily = stack(noteFont()); updateLabel(); }
+  const noteFont = () => target().get() || 'Inter';
+  function applyNoteFont() { target().el.style.fontFamily = stack(noteFont()); }
 
   function selectionFont() {
-    const { empty } = editor.state.selection;
-    const f = editor.getAttributes('textStyle').fontFamily;
+    const f = getEditor().getAttributes('textStyle').fontFamily;
     return f ? f.replace(/^"|"$/g, '').split(',')[0].trim() : null;
   }
-  function updateLabel() {} // the font name used to show in the sidebar; Ctrl+F shows it in the picker now
 
   // The font you picked last keeps going: an empty line you click into writes in it too
   // (a font on an empty line only lives in the cursor and was lost on every click before).
   const writeFonts = () => (getSettings().writeFont ||= {});
   function remember(family) {
-    if (family && family !== noteFont()) writeFonts()[getNote()] = family; else delete writeFonts()[getNote()];
+    if (family && family !== noteFont()) writeFonts()[target().id] = family; else delete writeFonts()[target().id];
     saveSettings();
   }
   function stick() {
-    const { selection, storedMarks } = editor.state;
-    const f = writeFonts()[getNote()];
+    const editor = getEditor(), { selection, storedMarks } = editor.state;
+    const f = writeFonts()[target().id];
     if (!f || !selection.empty) return;
     const { $from } = selection;
     if (!$from.parent.isTextblock || $from.parent.content.size || $from.parent.type.spec.code) return;
     if (storedMarks?.some((m) => m.type.name === 'textStyle' && m.attrs.fontFamily)) return;
     editor.commands.setFontFamily(cssFamily(f));
-    updateLabel();
   }
 
   let scope = 'line';
   function useFont(family) {
-    const sel = editor.state.selection;
-    if (scope === 'note' && sel.empty) delete writeFonts()[getNote()];
+    const editor = getEditor(), sel = editor.state.selection;
+    if (scope === 'note' && sel.empty) delete writeFonts()[target().id];
     else remember(family);
     if (!sel.empty) {
       if (family === noteFont()) editor.chain().focus().unsetFontFamily().run();
@@ -83,27 +84,18 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
       c.run();
       if (!unset) editor.chain().setFontFamily(cssFamily(family)).run(); // keep typing in this font
     } else {
-      const s = getSettings();
-      s.noteFonts = s.noteFonts || {};
-      if (family === 'Inter') delete s.noteFonts[getNote()]; else s.noteFonts[getNote()] = family;
+      target().set(family === 'Inter' ? null : family);
       saveSettings();
       applyNoteFont();
     }
     hidePicker();
-    updateLabel();
   }
 
   /* ---- live preview: while you move through the list, the text shows the font before you pick it ---- */
   // (a decoration, so nothing in the note changes until you press Enter / click; Esc puts it all back)
-  const pvKey = new PluginKey('fontPreview');
-  editor.registerPlugin(new Plugin({
-    key: pvKey,
-    state: { init: () => DecorationSet.empty, apply: (tr, set) => (tr.getMeta(pvKey) !== undefined ? tr.getMeta(pvKey) : set.map(tr.mapping, tr.doc)) },
-    props: { decorations: (st) => pvKey.getState(st) },
-  }));
   let previewing = false;
   function preview(family) {
-    const { state, view } = editor;
+    const { state, view } = getEditor(), page = target().el;
     if (!family) {
       if (!previewing) return;
       previewing = false;
@@ -136,9 +128,9 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
 
   /* ---- picker ---- */
   function showPicker() {
-    const p = $('fontPick');
+    const p = $('fontPick'), editor = getEditor();
     $('fpHint').innerHTML = editor.state.selection.empty
-      ? `<span class="scope${scope === 'line' ? ' on' : ''}" data-scope="line">This line</span><span class="scope${scope === 'note' ? ' on' : ''}" data-scope="note">Whole note</span>`
+      ? `<span class="scope${scope === 'line' ? ' on' : ''}" data-scope="line">This line</span><span class="scope${scope === 'note' ? ' on' : ''}" data-scope="note">${target().label || 'Whole note'}</span>`
       : 'Font for the selected text';
     const cur = selectionFont() || noteFont();
     const row = (f, removable) => `<div data-font="${esc(f)}" ${removable ? 'data-removable="1"' : ''} style="font-family:${esc(stack(f))}">${esc(f)}<span>${f === cur ? '✓' : ''}</span></div>`;
@@ -165,14 +157,16 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     if (e.key === 'ArrowDown') { stop(); pick = (pick + 1) % n; paintPick(); }
     else if (e.key === 'ArrowUp') { stop(); pick = (pick - 1 + n) % n; paintPick(); }
     else if (e.key === 'Enter') { stop(); const d = rows()[pick]; if (d) useFont(d.dataset.font); }
-    else if (e.key === 'Tab') { stop(); if (editor.state.selection.empty) { scope = scope === 'line' ? 'note' : 'line'; showPicker(); } }
-    else if (e.key === 'Escape') { stop(); hidePicker(); editor.view.focus(); }
+    else if (e.key === 'Tab') { stop(); if (getEditor().state.selection.empty) { scope = scope === 'line' ? 'note' : 'line'; showPicker(); } }
+    else if (e.key === 'Escape') { stop(); hidePicker(); getEditor().view.focus(); }
     else if (!(e.ctrlKey && e.key.toLowerCase() === 'f')) hidePicker(); // any other key: back to typing
   }, true);
   addEventListener('keydown', (e) => {
     if (!e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return;
     e.preventDefault();
     if (isOpen()) return hidePicker();
+    if (!canOpen()) return;
+    const editor = getEditor();
     if (!editor.isFocused) editor.view.focus();
     showPicker();
   });
@@ -290,6 +284,8 @@ export function createFonts({ api, editor, getNote, getSettings, saveSettings, f
     load: loadInstalled,
     applyNoteFont,
     stick,
-    updateLabel: () => { updateLabel(); refreshBar(); },
+    updateLabel: refreshBar,
+    isOpen,
+    hide: hidePicker,
   };
 }

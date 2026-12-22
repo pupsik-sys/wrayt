@@ -12,7 +12,7 @@ export function mockApi() {
     editing: '', 'essay ideas': '', style: '', rhythm: '', 'morning pages': '',
   }));
   let settings = {};
-  const drawings = new Map();
+  const drawings = new Map(), sketches = new Map(), canvases = new Map();
   let fonts = [];
   const images = new Map();
   return {
@@ -28,6 +28,17 @@ export function mockApi() {
     trash: async (n) => void files.delete(n),
     readDrawing: async (n) => drawings.get(n) ?? null,
     writeDrawing: async (n, s) => void (s ? drawings.set(n, s) : drawings.delete(n)),
+    backupNote: async () => {},
+    readSketch: async (rel) => sketches.get(rel) ?? null,
+    writeSketch: async (rel, svg) => void sketches.set(rel, svg),
+    dropSketch: async (rel) => void sketches.delete(rel),
+    copyPng: async () => true,
+    listCanvases: async () => [...canvases].map(([name, text]) => ({ name, text, mtime: 0 })),
+    readCanvas: async (n) => canvases.get(n) ?? '',
+    writeCanvas: async (n, t) => void canvases.set(n, t),
+    createCanvas: async (n) => { n = fileName(n).trim() || 'Canvas'; let name = n, i = 2; while (canvases.has(name)) name = `${n} ${i++}`; canvases.set(name, ''); return name; },
+    renameCanvas: async (a, b) => { b = fileName(b).trim(); if (canvases.has(b)) return a; canvases.set(b, canvases.get(a)); canvases.delete(a); return b; },
+    trashCanvas: async (n) => void canvases.delete(n),
     fontCatalog: async () => (await (await fetch('https://api.fontsource.org/v1/fonts')).json())
       .filter((f) => f.category !== 'icons' && f.subsets.includes('latin')).map((f) => ({ id: f.id, family: f.family, category: f.category })),
     installedFonts: async () => fonts,

@@ -29,6 +29,9 @@
     <div id="dropTop" class="drop-zone">↑ Drop here to move out</div>
     <div id="notes" class="notes"></div>
     <div class="item muted" id="newNote">+ New note</div>
+    <div class="label cv-lbl hidden" id="canvasLabel">Canvases</div>
+    <div id="canvases" class="canvases"></div>
+    <div class="item muted" id="newCanvas">+ New canvas</div>
   </aside>
 
   <!-- writing page -->
@@ -38,6 +41,9 @@
       <div id="editor"></div>
     </main>
   </div>
+
+  <!-- canvas (built in canvas.js) -->
+  <div id="cv"></div>
 
   <div id="fontPick" class="font-pick glass hidden">
     <div class="fp-hint" id="fpHint"></div>
@@ -131,13 +137,27 @@
         <div class="kb-row"><span>Fullscreen</span><span class="kb"><kbd>F11</kbd></span></div>
         <div class="kb-row"><span>Settings</span><span class="kb"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
         <div class="kb-group">Drawing</div>
-        <div class="kb-row"><span>Draw on / off</span><span class="kb"><kbd>Ctrl</kbd><kbd>D</kbd></span></div>
-        <div class="kb-row"><span>Pen / Eraser / Text field</span><span class="kb"><kbd>P</kbd><span class="kb-sep">/</span><kbd>E</kbd><span class="kb-sep">/</span><kbd>T</kbd></span></div>
-        <div class="kb-row"><span>Write in a text field</span><span class="kb"><em>Double-click it</em></span></div>
-        <div class="kb-row"><span>Move / delete / copy a text field</span><span class="kb"><em>Drag · click it, then</em><kbd>Del</kbd><span class="kb-sep">/</span><kbd>Ctrl</kbd><kbd>C</kbd><kbd>V</kbd></span></div>
+        <div class="kb-row"><span>Draw at the cursor / done</span><span class="kb"><kbd>Ctrl</kbd><kbd>D</kbd></span></div>
+        <div class="kb-row"><span>Draw more on a drawing</span><span class="kb"><em>Double-click it</em></span></div>
+        <div class="kb-row"><span>Pen / Eraser / Text</span><span class="kb"><kbd>P</kbd><span class="kb-sep">/</span><kbd>E</kbd><span class="kb-sep">/</span><kbd>T</kbd></span></div>
+        <div class="kb-row"><span>Move / change a text in a drawing</span><span class="kb"><em>Text tool: drag it / click it</em></span></div>
         <div class="kb-row"><span>Thin / Medium / Thick</span><span class="kb"><kbd>1</kbd><span class="kb-sep">/</span><kbd>2</kbd><span class="kb-sep">/</span><kbd>3</kbd></span></div>
         <div class="kb-row"><span>Undo</span><span class="kb"><kbd>Ctrl</kbd><kbd>Z</kbd></span></div>
         <div class="kb-row"><span>Done</span><span class="kb"><kbd>Esc</kbd></span></div>
+        <div class="kb-group">Canvas</div>
+        <div class="kb-row"><span>Write anywhere</span><span class="kb"><em>Double-click</em><span class="kb-sep">/</span><kbd>T</kbd></span></div>
+        <div class="kb-row"><span>Select / box / circle</span><span class="kb"><kbd>V</kbd><span class="kb-sep">/</span><kbd>R</kbd><span class="kb-sep">/</span><kbd>O</kbd></span></div>
+        <div class="kb-row"><span>Arrow / line</span><span class="kb"><kbd>A</kbd><span class="kb-sep">/</span><kbd>L</kbd></span></div>
+        <div class="kb-row"><span>Next thought, already connected</span><span class="kb"><em>Click a dot beside what you picked</em></span></div>
+        <div class="kb-row"><span>Frame / picture / one of your notes</span><span class="kb"><kbd>F</kbd><span class="kb-sep">/</span><kbd>I</kbd><span class="kb-sep">/</span><kbd>N</kbd></span></div>
+        <div class="kb-row"><span>Pen / eraser</span><span class="kb"><kbd>P</kbd><span class="kb-sep">/</span><kbd>E</kbd></span></div>
+        <div class="kb-row"><span>Write in what you picked</span><span class="kb"><kbd>Enter</kbd></span></div>
+        <div class="kb-row"><span>Move around</span><span class="kb"><em>Scroll, or hold</em><kbd>Space</kbd><em>and drag</em></span></div>
+        <div class="kb-row"><span>Zoom</span><span class="kb"><kbd>Ctrl</kbd><em>+ scroll</em></span></div>
+        <div class="kb-row"><span>See everything / what you picked</span><span class="kb"><kbd>Shift</kbd><kbd>1</kbd><span class="kb-sep">/</span><kbd>2</kbd></span></div>
+        <div class="kb-row"><span>Duplicate</span><span class="kb"><kbd>Ctrl</kbd><kbd>D</kbd><span class="kb-sep">/</span><kbd>Alt</kbd><em>+ drag</em></span></div>
+        <div class="kb-row"><span>To the back / front</span><span class="kb"><kbd>[</kbd><span class="kb-sep">/</span><kbd>]</kbd></span></div>
+        <div class="kb-row"><span>Move without snapping</span><span class="kb"><kbd>Ctrl</kbd><em>+ drag</em></span></div>
         <div class="kb-group">Universe</div>
         <div class="kb-row"><span>Move a star (connected ones follow)</span><span class="kb"><em>Drag a star</em></span></div>
         <div class="kb-row"><span>Connect two notes</span><span class="kb"><em>Drop a star onto another</em></span></div>
@@ -152,14 +172,14 @@
   <div id="drawBar" class="draw-bar glass">
     <button data-tool="pen" title="Pen (P)">✎ Pen</button>
     <button data-tool="eraser" title="Eraser (E)">◌ Eraser</button>
-    <button data-tool="text" title="Text field (T): click the page to write">T Text</button>
+    <button data-tool="text" title="Text (T): click in the drawing to write">T Text</button>
     <span class="sep"></span>
     <button data-size="0" title="Thin (1)"><i style="width:4px;height:4px"></i></button>
     <button data-size="1" title="Medium (2)"><i style="width:7px;height:7px"></i></button>
     <button data-size="2" title="Thick (3)"><i style="width:11px;height:11px"></i></button>
     <span class="sep"></span>
     <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
-    <button data-act="clear" title="Clear page">Clear</button>
+    <button data-act="clear" title="Clear the drawing">Clear</button>
     <button data-act="done" class="done" title="Done (Esc)">Done</button>
   </div>
 

@@ -5,6 +5,7 @@ import Table from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
+import { scaleOf } from './sketch.js';
 
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -241,7 +242,7 @@ class TableInkView {
   constructor(view) {
     this.view = view;
     this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    this.svg.id = 'tableInk';
+    this.svg.setAttribute('class', 'table-ink');
     this.queue = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); };
     this.ro = new ResizeObserver(this.queue);
     this.ro.observe(view.dom);
@@ -261,7 +262,7 @@ class TableInkView {
       host.append(this.svg);
     }
     const sr = host.getBoundingClientRect();
-    const X = (v) => v - sr.left, Y = (v) => v - sr.top;
+    const k = scaleOf(host), X = (v) => (v - sr.left) / k, Y = (v) => (v - sr.top) / k; // (a canvas can be zoomed)
     let html = '';
     this.view.dom.querySelectorAll('table').forEach((table, ti) => {
       const rows = [...table.rows];

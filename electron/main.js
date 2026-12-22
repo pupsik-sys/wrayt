@@ -66,7 +66,7 @@ function noteName(n) {
   if (typeof n !== 'string' || !n || n !== safeName(n)) throw new Error('Bad note name');
   return n;
 }
-const MAX_NOTE = 20 * 1024 * 1024, MAX_IMG = 50 * 1024 * 1024;
+const MAX_NOTE = 20 * 1024 * 1024, MAX_CANVAS = 80 * 1024 * 1024, MAX_IMG = 50 * 1024 * 1024;
 const settingsFile = () => path.join(vault, '.simpl', 'settings.json');
 
 async function setVault(dir) {
@@ -149,7 +149,7 @@ ipcMain.handle('notes:trash', async (_, name) => {
   try { await shell.trashItem(drawingPath(name)); } catch {}
 });
 
-// drawings live in vault/drawings/<note>.svg
+// before 0.5.9 a note's drawings lay on one layer, saved in vault/drawings/<note>.svg
 const drawingPath = (name) => inVault(path.join('drawings', noteName(name) + '.svg'));
 ipcMain.handle('drawing:read', async (_, name) => { try { return await fs.readFile(drawingPath(name), 'utf8'); } catch { return null; } });
 ipcMain.handle('drawing:write', async (_, name, svg) => {
@@ -158,6 +158,64 @@ ipcMain.handle('drawing:write', async (_, name, svg) => {
   await fs.mkdir(path.join(vault, 'drawings'), { recursive: true });
   await writeSafe(drawingPath(name), svg);
 });
+
+// before a note's old drawing layer is turned into pictures: keep a copy of the drawing and of the note as it was
+ipcMain.handle('drawing:backup', async (_, name) => {
+  const dir = path.join('drawings', 'backup');
+  await fs.mkdir(inVault(dir), { recursive: true });
+  let base = noteName(name), i = 2;
+  while (await fs.access(inVault(path.join(dir, base + '.svg'))).then(() => true, () => false)) base = `${name} (${i++})`;
+  await fs.copyFile(drawingPath(name), inVault(path.join(dir, base + '.svg')));
+  await fs.copyFile(inVault(name + '.md'), inVault(path.join(dir, base + '.md')));
+});
+
+// a drawing in a note is its own file: attachments/drawing-<time>-<random>.svg
+function sketchPath(rel) {
+  if (typeof rel !== 'string' || !/^attachments\/drawing-[\w-]{1,60}\.svg$/.test(rel)) throw new Error('Bad drawing name');
+  return inVault(rel);
+}
+ipcMain.handle('sketch:read', async (_, rel) => { try { return await fs.readFile(sketchPath(rel), 'utf8'); } catch { return null; } });
+ipcMain.handle('sketch:write', async (_, rel, svg) => {
+  if (typeof svg !== 'string' || svg.length > MAX_NOTE || !svg.startsWith('<svg')) throw new Error('Bad drawing');
+  await fs.mkdir(path.join(vault, 'attachments'), { recursive: true });
+  await writeSafe(sketchPath(rel), svg);
+});
+ipcMain.handle('sketch:drop', async (_, rel) => { try { await fs.unlink(sketchPath(rel)); } catch {} });
+
+/* ---------- canvases: vault/canvases/<name>.canvas (the open JSON Canvas format) ---------- */
+const canvasPath = (name) => inVault(path.join('canvases', noteName(name) + '.canvas'));
+const canvasDir = async () => { const d = path.join(vault, 'canvases'); await fs.mkdir(d, { recursive: true }); return d; };
+ipcMain.handle('canvas:list', async () => {
+  const out = [];
+  for (const f of await fs.readdir(path.join(vault, 'canvases'), { withFileTypes: true }).catch(() => [])) {
+    if (!f.isFile() || !f.name.endsWith('.canvas')) continue;
+    const full = path.join(vault, 'canvases', f.name);
+    const [stat, text] = await Promise.all([fs.stat(full), fs.readFile(full, 'utf8')]);
+    out.push({ name: f.name.slice(0, -7), mtime: stat.mtimeMs, text });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+});
+ipcMain.handle('canvas:read', (_, name) => fs.readFile(canvasPath(name), 'utf8'));
+ipcMain.handle('canvas:write', async (_, name, text) => {
+  if (typeof text !== 'string' || text.length > MAX_CANVAS) throw new Error('Bad canvas');
+  await canvasDir();
+  return writeSafe(canvasPath(name), text);
+});
+ipcMain.handle('canvas:create', async (_, wanted) => {
+  await canvasDir();
+  const base = safeName(wanted || 'Canvas');
+  for (let name = base, i = 2; ; name = `${base} ${i++}`) {
+    try { await fs.writeFile(canvasPath(name), '', { flag: 'wx' }); return name; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+});
+ipcMain.handle('canvas:rename', async (_, from, to) => {
+  to = safeName(to);
+  if (to === from) return from;
+  if (await fs.access(canvasPath(to)).then(() => true, () => false)) return from; // name taken → keep the old one
+  await fs.rename(canvasPath(from), canvasPath(to));
+  return to;
+});
+ipcMain.handle('canvas:trash', (_, name) => shell.trashItem(canvasPath(name)));
 
 require('./fonts')(() => vault);
 
@@ -221,6 +279,13 @@ ipcMain.handle('clip:copyImage', async (_, rel) => {
   const img = nativeImage.createFromPath(inVault(rel));
   if (img.isEmpty()) return false;
   const png = img.toPNG();
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+  return true;
+});
+
+// a drawing, copied as a picture (the page paints it, white on black)
+ipcMain.handle('clip:copyPng', async (_, png) => {
+  if (!(png instanceof Uint8Array) || !png.length || png.length > MAX_IMG) throw new Error('Bad image');
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
   return true;
 });

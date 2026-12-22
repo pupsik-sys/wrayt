@@ -33,7 +33,7 @@ function score(note, q) {
     snip = (from ? '…' : '') + note.text.slice(from, at + 70).replace(/[#*_>`\[\]]/g, '').replace(/\s+/g, ' ').trim();
   }
   if (!s) return null;
-  return { name: note.name, s: s - name.length * 0.1, hit, snip, q: words[0] };
+  return { name: note.name, canvas: note.canvas, s: s - name.length * 0.1, hit, snip, q: words[0] };
 }
 
 const mark = (name, hit) => {
@@ -47,25 +47,31 @@ const markSnip = (snip, w) => {
   return i < 0 ? esc(snip) : esc(snip.slice(0, i)) + `<b>${esc(snip.slice(i, i + w.length))}</b>` + esc(snip.slice(i + w.length));
 };
 
-export function createFinder({ el, input, list, getNotes, getCurrent, open, onClose }) {
-  let items = [], sel = 0, shown = false;
+// show({ hint, then }): the same bar to pick a note for something (a canvas), or make a new one
+export function createFinder({ el, input, list, getNotes, getCanvases = () => [], isOpen, open, onClose }) {
+  let items = [], sel = 0, shown = false, ask = null;
 
   function render() {
     const q = input.value.trim().toLowerCase();
-    if (!q) { items = []; list.innerHTML = ''; list.classList.remove('on'); return; }
-    items = getNotes().map((n) => score(n, q)).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, 7);
+    if (!q && !ask) { items = []; list.innerHTML = ''; list.classList.remove('on'); return; }
+    const from = ask ? getNotes() : [...getNotes(), ...getCanvases()];
+    items = q ? from.map((n) => score(n, q)).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, 7)
+      : [...from].sort((a, b) => b.mtime - a.mtime).slice(0, 7).map((n) => ({ name: n.name })); // nothing typed: the latest
+    const typed = input.value.trim();
+    if (ask && q && !items.some((it) => it.name.toLowerCase() === q)) items.push({ name: typed, isNew: true });
     sel = Math.min(sel, Math.max(0, items.length - 1));
     list.innerHTML = items.length
-      ? items.map((it, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}${it.name === getCurrent() ? ' cur' : ''}">`
-        + `<span class="fn">${mark(it.name, it.hit)}</span>${it.snip ? `<span class="fs">${markSnip(it.snip, it.q)}</span>` : ''}</div>`).join('')
+      ? items.map((it, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}${!ask && isOpen(it) ? ' cur' : ''}">`
+        + `<span class="fn">${it.isNew ? '＋ ' : ''}${mark(it.name, it.hit)}${it.canvas ? '<em>canvas</em>' : it.isNew ? '<em>new note</em>' : ''}</span>${it.snip ? `<span class="fs">${markSnip(it.snip, it.q)}</span>` : ''}</div>`).join('')
       : '<p class="none">No notes match</p>';
     list.classList.add('on');
   }
   const paintSel = () => list.querySelectorAll('[data-i]').forEach((d) => d.classList.toggle('sel', +d.dataset.i === sel));
 
-  function show() {
+  const HINT = input.placeholder;
+  function show(o = null) {
     if (shown) { input.select(); return; }
-    shown = true; sel = 0;
+    shown = true; sel = 0; ask = o; input.placeholder = o?.hint || HINT;
     el.classList.remove('hidden');
     requestAnimationFrame(() => el.classList.add('on'));
     input.value = ''; render();
@@ -81,7 +87,7 @@ export function createFinder({ el, input, list, getNotes, getCurrent, open, onCl
   }
   function pick(i) {
     const it = items[i]; if (!it) return;
-    hide(false); open(it.name);
+    const then = ask?.then; hide(false); then ? then(it) : open(it);
   }
 
   input.addEventListener('input', () => { sel = 0; render(); });

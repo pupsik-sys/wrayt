@@ -3,146 +3,69 @@ import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
 import './style.css';
-import { Editor, Extension } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import Placeholder from '@tiptap/extension-placeholder';
-import { Markdown } from 'tiptap-markdown';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
-import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { createUniverse } from './universe.js';
 import { mockApi } from './mock.js';
-import { createDraw } from './draw.js';
-import { createFonts } from './fonts.js';
-import { isolateLine } from './lines.js';
-import { createImageExtension, insertImageFiles, handleImagePaste, handleImageCopy, handleImageDrop, localizeImages } from './image.js';
-import { Highlight, Fold, insertFold, tableExtensions, TableInk, openTablePicker, BlockSelectAll } from './blocks.js';
+import { buildEditor, loadText, markdownOf } from './editor.js';
+import { createSketcher, drawAtCursor, belowLine } from './sketch.js';
+import { parseOld, planOld } from './oldink.js';
+import { createFonts, fontStack } from './fonts.js';
+import { localizeImages } from './image.js';
+import { insertFold, openTablePicker } from './blocks.js';
 import { createSlash, heading } from './slash.js';
-import { IndentParagraph, WordKeys, WordBackspace } from './keys.js';
-import { ClickToWrite } from './clicks.js';
 import { createFinder } from './finder.js';
 import { nameKey, LOOKALIKE } from './names.js';
 import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
 import { createCosmos } from './cosmos.js';
-import TextStyle from '@tiptap/extension-text-style';
-import FontFamily from '@tiptap/extension-font-family';
+import { createCanvas } from './canvas.js';
+import { plainText, renameNote as renameOnCanvas } from './canvas-model.js';
 
 const api = window.simpl || mockApi(); // mock only when previewed outside the desktop app
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let notes = [];          // [{name, mtime, text}]
-let current = null;      // open note name
+let canvases = [];       // [{name, text}]
+let current = null;      // open note name (none while a canvas is open)
 let settings = {};
 let saveTimer = null, loading = false;
 
 const noteExists = (n) => notes.some((x) => nameKey(x.name) === nameKey(n));
 
+// an open canvas gets the first look at every key (V, T, Delete, Ctrl+Z…)
+addEventListener('keydown', (e) => { if (canvas?.key(e)) e.stopImmediatePropagation(); });
+
 /* ---------- editor ---------- */
-const LINK_RE = /\[\[([^\]\n]+)\]\]/g;
-// [[ ]] only show when you move into a link with the keyboard; clicking one keeps the clean glowing look
-let viaKeys = false;
-addEventListener('keydown', (e) => { if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) viaKeys = true; }, true);
-addEventListener('mousedown', () => { viaKeys = false; }, true);
+// drawings (Ctrl+D): each one is a picture inside the text
+const sketcher = createSketcher({ api, flash: (m) => flash(m), bar: $('drawBar') });
 
-const WikiLinks = Extension.create({
-  name: 'wikiLinks',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      props: {
-        decorations(state) {
-          const decos = [];
-          const { from: sFrom, to: sTo } = state.selection;
-          state.doc.descendants((node, pos) => {
-            if (!node.isText) return;
-            for (const m of node.text.matchAll(LINK_RE)) {
-              const name = m[1].split(/[|#]/)[0].trim();
-              const a = pos + m.index, b = a + m[0].length;
-              // brackets hide unless the cursor was moved into the link with the keyboard
-              const br = 'wl-br' + (viaKeys && sFrom <= b && sTo >= a ? ' editing' : '');
-              decos.push(Decoration.inline(a, a + 2, { class: br }));
-              decos.push(Decoration.inline(a + 2, b - 2, {
-                class: 'wikilink' + (noteExists(name) ? '' : ' missing'), 'data-name': name,
-              }));
-              decos.push(Decoration.inline(b - 2, b, { class: br }));
-            }
-          });
-          return DecorationSet.create(state.doc, decos);
-        },
-      },
-    })];
-  },
-});
-
-// room under drawings (see makeRoom)
-const inkRoomKey = new PluginKey('inkRoom');
-const InkRoom = Extension.create({
-  name: 'inkRoom',
-  addProseMirrorPlugins() {
-    return [new Plugin({
-      key: inkRoomKey,
-      state: {
-        init: () => DecorationSet.empty,
-        apply: (tr, set) => tr.getMeta(inkRoomKey) || set.map(tr.mapping, tr.doc),
-      },
-      props: { decorations: (state) => inkRoomKey.getState(state) },
-    })];
-  },
-});
-
-const Shortcuts = Extension.create({
-  name: 'simplShortcuts',
-  addKeyboardShortcuts() {
-    const h = (level) => () => { isolateLine(this.editor); return this.editor.chain().focus().toggleHeading({ level }).run(); };
-    return {
-      'Mod-Shift-1': h(1), 'Mod-Shift-2': h(2), 'Mod-Shift-3': h(3),
-      'Mod-Shift-0': () => { isolateLine(this.editor); return this.editor.chain().focus().setParagraph().run(); },
-      // Shift+Enter in a heading starts a new normal line instead of a line break inside the heading
-      'Shift-Enter': () => (this.editor.isActive('heading') ? this.editor.commands.splitBlock() || true : false),
-    };
-  },
-});
-
-const editor = new Editor({
-  element: $('editor'),
-  extensions: [
-    StarterKit.configure({ paragraph: false }), IndentParagraph,
-    Placeholder.configure({ placeholder: 'Start writing…' }),
-    Markdown.configure({ html: true, linkify: false, breaks: false }),
-    TextStyle, FontFamily, createImageExtension(api, { flash: (m) => flash(m) }),
-    Highlight, Fold, BlockSelectAll, ...tableExtensions, TableInk,
-    WikiLinks, InkRoom, Shortcuts, WordKeys, WordBackspace, ClickToWrite,
-  ],
-  editorProps: {
-    handleKeyDown: (_, e) => slash.key(e) || linkPopKey(e) || keyScroll.escape(e),
-    handleScrollToSelection: smoothReveal($('scroll')),
-    handlePaste: (_, e) => handleImagePaste(editor, api, e, flash),
-    handleDrop: (view, e, slice, moved) => {
-      if (handleImageDrop(view, e, slice, moved)) return true;
-      const files = e.dataTransfer?.files;
-      if (!files?.length || ![...files].some((f) => f.type.startsWith('image/'))) return false;
-      e.preventDefault();
-      const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
-      insertImageFiles(editor, api, files, at ? at.pos : null).catch(() => flash('Couldn’t add that image'));
-      return true;
-    },
-    handleDOMEvents: {
-      copy: (_, e) => handleImageCopy(editor, api, e),
-    },
-  },
+// what the editor you're typing in tells the popups (the note, and every text on a canvas, use the same ones)
+const popups = {
+  key: (e) => slash.key(e) || linkPopKey(e),
+  update: () => { linkClosed(); checkLinkPop(); slash?.check(); fonts?.updateLabel(); },
+  select: () => { checkLinkPop(); slash?.check(); fonts?.stick(); fonts?.updateLabel(); },
+  hide: () => { hidePop(); slash?.hide(); fonts?.hide(); },
+};
+const editor = buildEditor({
+  element: $('editor'), api, flash: (m) => flash(m), noteExists, sketcher,
+  key: (e) => popups.key(e) || keyScroll.escape(e),
+  reveal: smoothReveal($('scroll')),
   onUpdate: () => {
-    if (!loading) { scheduleSave(); linkClosed(); localizeImages(editor, api); }
-    checkLinkPop(); slash?.check(); fonts?.updateLabel(); relayoutInk();
+    if (!loading) { scheduleSave(); localizeImages(editor, api); }
+    if (!loading) popups.update(); else checkLinkPop();
   },
-  onSelectionUpdate: () => { checkLinkPop(); slash?.check(); fonts?.stick(); fonts?.updateLabel(); if (!loading) rememberSpot(); },
+  onSelection: () => { popups.select(); if (!loading) rememberSpot(); },
 });
+let typing = editor;          // the editor you're typing in right now
+const ed = () => typing;
 
 /* ---------- / commands ---------- */
 var slash = createSlash({
-  editor, el: $('slashPop'),
+  getEditor: ed, el: $('slashPop'),
   commands: [
     { key: 'table', label: 'Table', hint: 'hand-drawn', run: (ed, at) => openTablePicker(ed, at) },
     { key: 'block', label: 'Block', hint: 'text or code, folds', run: (ed) => insertFold(ed) },
+    { key: 'draw', label: 'Drawing', hint: 'Ctrl D', run: (ed) => drawAtCursor(ed) },
     { key: 'h1', label: 'Heading 1', hint: 'Ctrl Shift 1', run: heading(1) },
     { key: 'h2', label: 'Heading 2', hint: 'Ctrl Shift 2', run: heading(2) },
     { key: 'h3', label: 'Heading 3', hint: 'Ctrl Shift 3', run: heading(3) },
@@ -151,51 +74,69 @@ var slash = createSlash({
   ],
 });
 
-const getMarkdown = () =>
-  editor.storage.markdown.getMarkdown().replace(/\\\[\\\[/g, '[[').replace(/\\\]\\\]/g, ']]').replace(/\\\[/g, '[').replace(/\\\]/g, ']');
-
 /* ---------- fonts ---------- */
+// what "the whole note" is: the open note (or the text you're in on a canvas, see canvas.js)
+const noteTarget = (id, el) => ({
+  id, el,
+  get: () => settings.noteFonts?.[id],
+  set: (f) => { settings.noteFonts ||= {}; if (f) settings.noteFonts[id] = f; else delete settings.noteFonts[id]; },
+});
+let fontTarget = null;        // set while you type on a canvas
 var fonts = createFonts({
-  api, editor, flash: (m) => flash(m), page: document.querySelector('.page'),
-  getNote: () => current, getSettings: () => settings, saveSettings: () => api.setSettings(settings),
+  api, getEditor: ed, flash: (m) => flash(m),
+  canOpen: () => !canvasOn() || canvas.isTyping() || flash('Double-click a text first, then Ctrl+F'),
+  target: () => fontTarget || noteTarget(current, document.querySelector('.page')),
+  getSettings: () => settings, saveSettings: () => api.setSettings(settings),
   openSettings: (tab) => openSettings(tab),
 });
 
-/* ---------- drawing (Ctrl+D) ---------- */
-// every line/picture/table with where it starts on the page, so drawings can stay pinned to it.
-// Lines inside blocks and lists count one by one (leaf), so a drawing pins to the exact line, not the
-// whole block; the blocks and lists themselves are listed too (not leaf), for drawings pinned to them before.
-// (empty = a blank line; room = space added above it so a drawing doesn't sit on it; pos = where it is in the note)
+/* ---------- drawings from before 0.5.9 ---------- */
+// They lay on a layer over the note. When a note that has one is opened, its drawings become pictures in the text,
+// each below the line it belongs to. The old drawing and the note as it was are kept in drawings/backup.
 const INTO = new Set(['fold', 'bulletList', 'orderedList', 'listItem', 'blockquote']);
-function blockTops() {
-  const sr = $('scroll').getBoundingClientRect(), st = $('scroll').scrollTop, out = [];
-  editor.state.doc.descendants((node, pos) => {
+function linesOf(ed) {
+  const top = document.querySelector('.page').getBoundingClientRect().top, out = [];
+  ed.state.doc.descendants((node, pos) => {
     if (!node.isBlock) return false;
-    const into = INTO.has(node.type.name);
-    const dom = editor.view.nodeDOM(pos);
-    if (dom?.getBoundingClientRect) {
-      const r = dom.getBoundingClientRect();
-      if (r.height || !into) out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: r.top - sr.top + st, bottom: r.bottom - sr.top + st,
-        empty: node.type.name === 'paragraph' && !node.childCount, room: parseFloat(dom.style?.paddingTop) || 0, pos, leaf: !into, i: out.length });
-    }
-    // a folded-shut block hides its lines: only the block itself counts then
+    const into = INTO.has(node.type.name), r = ed.view.nodeDOM(pos)?.getBoundingClientRect?.();
+    if (r && (r.height || !into)) out.push({ key: node.type.name + ':' + node.textContent.slice(0, 60), top: r.top - top, bottom: r.bottom - top,
+      empty: node.type.name === 'paragraph' && !node.childCount, pos, leaf: !into });
     return into && !(node.type.name === 'fold' && !node.attrs.open);
   });
   return out;
 }
-// push the lines at these positions down by px (node decorations, so they never touch the saved text)
-function makeRoom(room) {
-  const decos = [];
-  for (const [pos, px] of room) {
-    const node = editor.state.doc.nodeAt(pos);
-    if (node && px > 0) decos.push(Decoration.node(pos, pos + node.nodeSize, { style: `padding-top:${px}px` }));
+const picturesLoaded = (ed, max = 1500) => Promise.all([...ed.view.dom.querySelectorAll('img')].filter((i) => !i.complete)
+  .map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, max); })));
+let turn = 0; // goes up whenever something else is opened, so slow work for the page before it can tell and stop
+async function convertOld(ed, name) {
+  const svg = await api.readDrawing(name), mine = turn;
+  if (!svg) return;
+  const old = parseOld(svg);
+  if (old.strokes.length || old.texts.length) {
+    await picturesLoaded(ed);
+    // from here on the page must stay this note, untouched: otherwise stop, and do it the next time it's opened
+    const { doc } = ed.state, same = () => mine === turn && ed.state.doc === doc && (!current || current === name);
+    if (mine !== turn) return;
+    const lines = linesOf(ed), plan = planOld(old, lines).map((p) => ({ ...p, ...sketcher.save(p.ink) }));
+    if (!(await Promise.all(plan.map((p) => p.done))).every(Boolean)) return; // couldn't save them: the old layer stays, next time then
+    await api.backupNote(name);
+    if (!same()) return;
+    const tr = ed.state.tr, { image } = ed.state.schema.nodes;
+    for (const p of [...plan].reverse()) {
+      const at = belowLine(tr, tr.doc.resolve(tr.mapping.map(lines[p.after].pos) + 1));
+      tr.insert(at, image.create({ src: p.src, ink: true, width: p.width, x: p.x }));
+    }
+    for (const i of [...new Set(plan.flatMap((p) => p.blanks))].sort((a, b) => b - a)) {
+      const at = tr.mapping.map(lines[i].pos, 1), $at = tr.doc.resolve(at), n = $at.nodeAfter;
+      if (n?.type.name === 'paragraph' && !n.childCount && ['doc', 'fold'].includes($at.parent.type.name)) tr.delete(at, at + n.nodeSize);
+    }
+    ed.view.dispatch(tr.setMeta('addToHistory', false));
+    const text = markdownOf(ed), n = notes.find((x) => x.name === name);
+    await api.write(name, text);
+    if (n) n.text = text;
   }
-  editor.view.dispatch(editor.state.tr.setMeta(inkRoomKey, DecorationSet.create(editor.state.doc, decos)).setMeta('addToHistory', false));
+  await api.writeDrawing(name, ''); // (its copy is in drawings/backup)
 }
-const draw = createDraw({ scroll: $('scroll'), page: document.querySelector('.page'), api, flash: (m) => flash(m), blocks: blockTops, makeRoom,
-  ready: () => [...editor.view.dom.querySelectorAll('img')].every((i) => i.complete) });
-let inkRaf = 0;
-const relayoutInk = () => { if (!inkRaf) inkRaf = requestAnimationFrame(() => { inkRaf = 0; draw.relayout(); }); };
 
 /* ---------- saving ---------- */
 function scheduleSave() {
@@ -204,8 +145,9 @@ function scheduleSave() {
 }
 async function save() {
   clearTimeout(saveTimer); saveTimer = null;
+  if (canvasOn()) return canvas.flush(); // the note under a canvas isn't what you're writing in
   if (!current) return;
-  const text = getMarkdown();
+  const text = markdownOf(editor);
   const n = notes.find((x) => x.name === current);
   if (n && n.text === text) return;
   try { await api.write(current, text); }
@@ -241,17 +183,16 @@ function restoreSpot(n) {
   // pictures load a moment later and change the height, so set the scroll again once they have
   const put = () => { $('scroll').scrollTop = sp.top || 0; };
   put(); requestAnimationFrame(put); setTimeout(put, 120);
-  const imgs = [...editor.view.dom.querySelectorAll('img')].filter((i) => !i.complete);
-  Promise.all(imgs.map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, 1500); })))
-    .then(() => { if (current === n.name) put(); restoring = false; });
-  if (!imgs.length) setTimeout(() => { restoring = false; }, 150);
+  Promise.all([picturesLoaded(editor), new Promise((r) => setTimeout(r, 150))])
+    .then(() => { if (current === n.name && Math.abs($('scroll').scrollTop - (sp.top || 0)) > 1 && restoring) put(); restoring = false; });
 }
 $('scroll').addEventListener('scroll', rememberSpot, { passive: true });
 
 /* ---------- notes ---------- */
 async function refresh() {
-  notes = await api.list();
+  [notes, canvases] = await Promise.all([api.list(), api.listCanvases()]);
   renderList();
+  canvas?.notesChanged();
 }
 
 /* ---------- note tree (subnotes + your own order) ---------- */
@@ -284,6 +225,8 @@ function renderList() {
       + (kids.length && !closed ? kids.map((k) => row(k, depth + 1)).join('') : '');
   };
   $('notes').innerHTML = topLevel().map((n) => row(n, 0)).join('');
+  $('canvasLabel').classList.toggle('hidden', !canvases.length);
+  $('canvases').innerHTML = canvases.map((c) => `<div class="item${canvas?.name === c.name ? ' active' : ''}" data-canvas="${esc(c.name)}"><i class="grid"></i><span class="nm">${esc(c.name)}</span></div>`).join('');
 }
 
 // every note in the order you see it (collapsed ones included)
@@ -355,6 +298,7 @@ function findDrop(x, y) {
   const name = drag.name;
   const t = document.elementFromPoint(x, y);
   if (!t) return null;
+  if (canvasOn() && t.closest('#cv')) return { kind: 'canvas' }; // drop a note on the canvas: a window of it
   if (t.closest('#dropTop')) return parentOf(name) ? { kind: 'top' } : null;
   if (!t.closest('#side')) return parentOf(name) ? { kind: 'out' } : null;
   const row = t.closest('#notes [data-name]');
@@ -410,7 +354,8 @@ function endDrag(apply) {
   suppressClick = true; setTimeout(() => (suppressClick = false), 0);
   const t = apply && d.target;
   if (!t) return;
-  if (t.kind === 'in') { placeNote(d.name, t.ref, null, 'end'); flash(`${d.name} → under ${t.ref}`); }
+  if (t.kind === 'canvas') bringOld(d.name).then(() => canvasOn() && canvas.dropNote(d.name, d.x, d.y));
+  else if (t.kind === 'in') { placeNote(d.name, t.ref, null, 'end'); flash(`${d.name} → under ${t.ref}`); }
   else if (t.kind === 'before' || t.kind === 'after') placeNote(d.name, t.parent || null, t.ref, t.kind);
   else if (t.kind === 'top') placeNote(d.name, null, null, 'start');
   else if (t.kind === 'end') placeNote(d.name, null, null, 'end');
@@ -422,27 +367,36 @@ addEventListener('pointercancel', () => endDrag(false));
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag?.started) { e.stopPropagation(); endDrag(false); } }, true);
 
 async function openNote(name) {
+  const mine = ++turn;
+  sketcher.finish();
+  await renaming;
+  if (canvasOn()) await leaveCanvas();
   if (saveTimer) await save();
   if (spotT) spotNow();
   let n = notes.find((x) => nameKey(x.name) === nameKey(name));
   if (!n) { name = await api.create(name); await refresh(); n = notes.find((x) => x.name === name); }
+  sweepDrawings();
+  const text = await api.read(n.name);
+  if (mine !== turn) return; // something else was opened meanwhile
   current = n.name;
-  draw.off();
-  await draw.load(current);
   fonts.applyNoteFont();
   loading = true;
-  editor.commands.setContent(await api.read(current));
+  loadText(editor, text);
   loading = false;
+  await convertOld(editor, current).catch(() => flash('Couldn’t bring the old drawings along'));
+  if (mine !== turn) return;
   $('title').value = current;
-  settings.last = current; api.setSettings(settings);
+  settings.last = current; delete settings.lastCanvas; api.setSettings(settings);
   renderList();
   closeUniverse();
-  draw.relayout();
   restoreSpot(n);
 }
 
+// drawings that were redrawn or deleted leave their file behind: gone once no note or canvas uses it
+function sweepDrawings() { sketcher.sweep((src) => [...notes, ...canvases].some((n) => n.text.includes(src))); }
+
 async function newNote() {
-  if (saveTimer) await save();
+  await leaveAll();
   const name = await api.create('Untitled');
   await refresh();
   await openNote(name);
@@ -452,12 +406,12 @@ async function newNote() {
 async function renameCurrent() {
   const wanted = $('title').value.trim();
   if (!current || !wanted || wanted === current) { $('title').value = current || ''; return; }
+  sketcher.finish();
   if (saveTimer) await save();
-  draw.flush();
   const old = current;
   const name = await api.rename(old, wanted);
   if (name === old) { $('title').value = old; flash('A note with that name already exists'); return; }
-  current = name; draw.rename(name); settings.last = name; api.setSettings(settings);
+  current = name; settings.last = name; api.setSettings(settings);
   // keep links pointing at the renamed note
   // (a link may be typed with the real character, e.g. [[ws26/27]] for the note "ws26∕27")
   const back = Object.fromEntries(Object.entries(LOOKALIKE).map(([a, b]) => [b, a]));
@@ -468,6 +422,10 @@ async function renameCurrent() {
     re.lastIndex = 0;
     await api.write(n.name, n.text.replace(re, `[[${name}`));
   }
+  for (const c of canvases) {
+    let text; try { text = renameOnCanvas(c.text, old, name, re); } catch { continue; }
+    if (text !== c.text) await api.writeCanvas(c.name, text);
+  }
   await refresh();
   if (settings.noteFonts?.[old]) { settings.noteFonts[name] = settings.noteFonts[old]; delete settings.noteFonts[old]; api.setSettings(settings); }
   for (const [c, p] of Object.entries(parents())) { if (p === old) parents()[c] = name; if (c === old) { parents()[name] = p; delete parents()[c]; } }
@@ -476,20 +434,21 @@ async function renameCurrent() {
   if (settings.order) { settings.order = settings.order.map((n) => (n === old ? name : n)); api.setSettings(settings); }
   if (settings.spots?.[old]) { settings.spots[name] = settings.spots[old]; delete settings.spots[old]; api.setSettings(settings); }
   if (settings.writeFont?.[old]) { settings.writeFont[name] = settings.writeFont[old]; delete settings.writeFont[old]; api.setSettings(settings); }
-  loading = true; editor.commands.setContent(await api.read(current)); loading = false;
+  loading = true; loadText(editor, await api.read(current)); loading = false;
   $('title').value = name;
 }
 
 $('title').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); editor.commands.focus('start'); }
 });
-$('title').addEventListener('blur', renameCurrent);
+let renaming = null;
+$('title').addEventListener('blur', () => { renaming = renameCurrent().catch(() => {}); });
 
 /* ---------- [[ link popup ---------- */
 let pop = { open: false, items: [], sel: 0, query: '' };
 
 function checkLinkPop() {
-  const { $from, empty } = editor.state.selection;
+  const { $from, empty } = ed().state.selection;
   const before = empty ? $from.parent.textBetween(0, $from.parentOffset, '\n', '\0') : '';
   const m = before.match(/\[\[([^\]\n]*)$/);
   if (!m) return hidePop();
@@ -525,12 +484,13 @@ function checkLinkPop() {
 function placePop() {
   if (!pop.open) return;
   const el = $('linkPop');
-  const c = editor.view.coordsAtPos(editor.state.selection.from);
+  const c = ed().view.coordsAtPos(ed().state.selection.from);
   const h = el.offsetHeight || 260;
   el.style.left = Math.min(c.left, innerWidth - el.offsetWidth - 12) + 'px';
   el.style.top = (c.bottom + 8 + h > innerHeight - 8 ? Math.max(8, c.top - h - 8) : c.bottom + 8) + 'px';
 }
 $('scroll').addEventListener('scroll', placePop, { passive: true });
+$('cv').addEventListener('scroll', placePop, { passive: true, capture: true }); // a note window scrolling
 // the mouse wheel scrolls the list, never the note behind it
 $('linkPop').addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 // one note per new link, however it was made (popup or typing ]] yourself)
@@ -543,7 +503,7 @@ function ensureNote(name) {
       await save();
       const made = await api.create(name.trim());
       await refresh();
-      editor.view.dispatch(editor.state.tr); // link turns from dashed to glowing
+      ed().view.dispatch(ed().state.tr); // link turns from dashed to glowing
       flash(`Created “${made}”`);
       return made;
     } finally { making.delete(key); }
@@ -552,7 +512,7 @@ function ensureNote(name) {
 }
 // typed the closing ]] yourself → the note exists right away, so the Universe can connect it
 function linkClosed() {
-  const { $from, empty } = editor.state.selection;
+  const { $from, empty } = ed().state.selection;
   if (!empty) return;
   const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 200), $from.parentOffset, '\n', '\0');
   const m = before.match(/\[\[([^\[\]\n|#]+)(?:[|#][^\]\n]*)?\]\]$/);
@@ -563,10 +523,10 @@ async function pickLink(i, openIt) {
   const it = pop.items[i]; if (!it) return;
   const isNew = typeof it !== 'string';
   const name = isNew ? it.create : it;
-  const { from, $from } = editor.state.selection;
+  const { from, $from } = ed().state.selection;
   const after = $from.parent.textBetween($from.parentOffset, Math.min($from.parent.content.size, $from.parentOffset + 2), '\n', '\0');
-  editor.chain().focus().insertContentAt({ from: from - pop.query.length, to: from }, name + (after === ']]' ? '' : ']]')).run();
-  if (after === ']]') editor.commands.setTextSelection(editor.state.selection.from + 2);
+  ed().chain().focus().insertContentAt({ from: from - pop.query.length, to: from }, name + (after === ']]' ? '' : ']]')).run();
+  if (after === ']]') ed().commands.setTextSelection(ed().state.selection.from + 2);
   hidePop();
   if (isNew) await ensureNote(name); // create the note right away, but stay where you are writing
   if (openIt) openNote(name);
@@ -585,8 +545,8 @@ $('linkPop').addEventListener('mousedown', (e) => {
 });
 
 // right-click a table cell or an image → what you can do with it
-$('editor').addEventListener('contextmenu', (e) => {
-  const cell = e.target.closest('td, th'), pic = e.target.closest('.img-wrap');
+function editorMenu(e) {
+  const editor = ed(), cell = e.target.closest('td, th'), pic = e.target.closest('.img-wrap');
   if (!cell && !pic) return;
   e.preventDefault();
   if (pic) {
@@ -610,21 +570,24 @@ $('editor').addEventListener('contextmenu', (e) => {
     { label: 'Delete column', run: run('deleteColumn') },
     { label: 'Delete table', run: run('deleteTable') },
   ]);
-});
+}
+$('editor').addEventListener('contextmenu', editorMenu);
 
 // click a [[link]] → open (or create) that note
-$('editor').addEventListener('click', (e) => {
+const clickLink = (e) => {
   const l = e.target.closest('.wikilink');
   if (l && getSelection().isCollapsed) openNote(l.dataset.name);
-});
+};
+$('editor').addEventListener('click', clickLink);
+$('cv').addEventListener('click', (e) => { if (canvas.holds(e.target)) clickLink(e); });
 
 /* ---------- context menu ---------- */
 function showMenu(x, y, title, items) {
   const el = $('ctx');
   el.innerHTML = `<div class="t">${esc(title)}</div>` +
     items.map((it, i) => `<div data-i="${i}">${esc(it.label)}<span>${it.check ? '✓' : ''}</span></div>`).join('');
-  el.style.left = x + 'px'; el.style.top = y + 'px';
   el.classList.remove('hidden');
+  el.style.left = Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8)) + 'px';
   el.onclick = (e) => { const d = e.target.closest('[data-i]'); if (d) { items[+d.dataset.i].run(); hideMenu(); } };
 }
 const hideMenu = () => {
@@ -667,7 +630,8 @@ $('notes').addEventListener('contextmenu', (e) => {
 $('newNote').addEventListener('click', newNote);
 
 // the vault name in the sidebar: switch between vaults you've opened, or open another folder
-async function leaveVault() { if (saveTimer) await save(); if (spotT) spotNow(); draw.flush(); }
+async function leaveAll() { sketcher.finish(); await renaming; if (canvasOn()) await canvas.flush(); if (saveTimer) await save(); if (spotT) spotNow(); }
+async function leaveVault() { await leaveAll(); if (canvasOn()) await leaveCanvas(); }
 $('vaultBtn').addEventListener('click', async (e) => {
   e.stopPropagation();
   const r = $('vaultBtn').getBoundingClientRect(), now = await api.currentVault();
@@ -682,7 +646,7 @@ $('vaultBtn').addEventListener('click', async (e) => {
   ]);
 });
 $('changeVault').addEventListener('click', async () => {
-  if (saveTimer) await save();
+  await leaveVault();
   $('settings').classList.add('hidden');
   if (await api.pickVault()) start();
 });
@@ -691,12 +655,13 @@ $('changeVault').addEventListener('click', async () => {
 const uni = createUniverse($('sky'), {
   onOpen: (name) => openNote(name),
   onConnect: async (from, to) => {
-    if (saveTimer) await save();
+    if (canvasOn()) await canvas.flush(); else if (saveTimer) await save();
     const text = await api.read(from);
     const next = text.replace(/\s*$/, '') + (text.trim() ? '\n\n' : '') + `[[${to}]]\n`;
     await api.write(from, next);
     const n = notes.find((x) => x.name === from); if (n) n.text = next;
     if (from === current) { loading = true; editor.commands.setContent(next); loading = false; }
+    canvas.noteChanged(from, next);
     flash(`Linked ${from} → ${to}`);
   },
   onSize: (sizes) => { settings.sizes = sizes; api.setSettings(settings); },
@@ -704,9 +669,9 @@ const uni = createUniverse($('sky'), {
   elastic: () => prefs.elastic !== false,
 });
 async function openUniverse() {
-  if (saveTimer) await save();
+  await leaveAll();
   await Promise.all(making.values()); await refresh(); // always draw what's really on disk
-  side.classList.remove('open'); hidePop(); draw.off();
+  side.classList.remove('open'); popups.hide();
   uni.setData(notes, settings.sizes || {}, parents());
   uni.start();
   $('uni').classList.add('on');
@@ -725,27 +690,99 @@ $('fitBtn').addEventListener('click', () => uni.center());
 /* ---------- Ctrl+K: search bar ---------- */
 const finder = createFinder({
   el: $('finder'), input: $('findIn'), list: $('findList'),
-  getNotes: () => notes, getCurrent: () => current,
-  open: (name) => openNote(name),
-  onClose: () => { if (!$('uni').classList.contains('on')) editor.view.focus(); },
+  getNotes: () => notes, getCanvases: () => canvases.map((c) => ({ name: c.name, canvas: true, text: (c.plain = c.of === c.text ? c.plain : plainText(c.of = c.text)) })),
+  isOpen: (it) => (it.canvas ? canvas.name === it.name : current === it.name),
+  open: (it) => (it.canvas ? openCanvas(it.name) : openNote(it.name)),
+  onClose: () => { if (!$('uni').classList.contains('on') && !canvasOn()) editor.view.focus(); },
+});
+
+/* ---------- canvases ---------- */
+const canvas = createCanvas({
+  root: $('cv'), api, sketcher, popups, noteExists, openNote, showMenu, editorMenu, fontStack, exportPdf: () => exportPdf(), flash: (m) => flash(m),
+  noteText: (n) => notes.find((x) => nameKey(x.name) === nameKey(n))?.text || '',
+  noteFont: (n, el) => noteTarget(notes.find((x) => nameKey(x.name) === nameKey(n))?.name || n, el),
+  // a note written in its window on the canvas (one that was deleted meanwhile stays deleted)
+  saveNote: async (name, text) => {
+    const n = notes.find((x) => nameKey(x.name) === nameKey(name)); if (!n || n.text === text) return;
+    await api.write(n.name, text); n.text = text; n.mtime = Date.now(); flash('Saved');
+  },
+  pickNote: (then) => finder.show({ hint: 'Which note?', then: async (n) => { const name = n.isNew ? await makeNote(n.name) : n.name; await bringOld(name); if (canvasOn()) then(name); } }),
+  setTyping: (e, target) => { typing = e || editor; fontTarget = target || null; },
+  busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
+  spell: () => String(!!prefs.spellcheck),
+  onSave: async (name, text) => {
+    const c = canvases.find((x) => x.name === name); if (!c || c.text === text) return false;
+    await api.writeCanvas(name, text); c.text = text; return true;
+  },
+  onRename: async (from, to) => {
+    const now = await api.renameCanvas(from, to); if (now === from) return from;
+    const cams = settings.canvasCams || {}, wf = settings.writeFont || {};
+    if (cams[from]) { cams[now] = cams[from]; delete cams[from]; }
+    if (wf['canvas:' + from]) { wf['canvas:' + now] = wf['canvas:' + from]; delete wf['canvas:' + from]; }
+    if (settings.lastCanvas === from) settings.lastCanvas = now; api.setSettings(settings); canvases = await api.listCanvases(); setTimeout(renderList);
+    return now;
+  },
+  getCam: (n) => settings.canvasCams?.[n],
+  setCam: (n, c) => { (settings.canvasCams ||= {})[n] = c; api.setSettings(settings); },
+});
+const canvasOn = () => canvas.isOpen;
+async function makeNote(name) { const made = await api.create(name); await refresh(); return made; }
+async function openCanvas(name, how) {
+  closeUniverse();
+  if (canvas.name === name) return;
+  const mine = ++turn;
+  await leaveAll();
+  await Promise.all(making.values()); await refresh(); // the note windows show what's really on disk
+  if (mine !== turn) return;
+  try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); }
+  catch { flash('This canvas can’t be opened, its file is damaged'); return; }
+  current = null; popups.hide(); editor.view.dom.blur();
+  document.body.classList.add('canvas-on');
+  settings.lastCanvas = name; api.setSettings(settings);
+  renderList();
+}
+// a note from before 0.5.9 may still have its drawings on the old layer: turn them into pictures before it's shown in a window
+// (the page under the canvas isn't in use, so it can do that)
+async function bringOld(name) {
+  if (!canvasOn() || !(await api.readDrawing(name).catch(() => ''))) return;
+  const text = await api.read(name); if (!canvasOn()) return;
+  loading = true; loadText(editor, text); loading = false;
+  await convertOld(editor, name).catch(() => {});
+}
+async function leaveCanvas() { await canvas.close(); document.body.classList.remove('canvas-on'); }
+$('newCanvas').addEventListener('click', async () => {
+  const name = await api.createCanvas('Canvas'); await refresh();
+  side.classList.remove('open'); openCanvas(name, { rename: true });
+});
+$('canvases').addEventListener('click', (e) => { const d = e.target.closest('[data-canvas]'); if (d) openCanvas(d.dataset.canvas); });
+$('canvases').addEventListener('contextmenu', (e) => {
+  const d = e.target.closest('[data-canvas]'); if (!d) return;
+  e.preventDefault(); const name = d.dataset.canvas;
+  showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: async () => { await openCanvas(name); exportPdf(); } }, { label: 'Move to Recycle Bin', run: async () => {
+    const open = canvas.name === name; if (open) await leaveCanvas();
+    await api.trashCanvas(name);
+    if (settings.canvasCams) delete settings.canvasCams[name];
+    delete settings.lastCanvas; api.setSettings(settings); await refresh();
+    if (open) notes.length ? openNote((notes.find((n) => n.name === settings.last) || notes[0]).name) : newNote();
+  } }]);
 });
 
 /* ---------- reading with the keyboard: Esc leaves the text, ↑ ↓ glide, Enter goes back in ---------- */
 const keyScroll = createKeyScroll({
   scroll: $('scroll'), editor,
   busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen()
-    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden'),
+    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden') || canvasOn(),
 });
 
 /* ---------- global keys ---------- */
 addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); side.classList.remove('open'); hidePop(); finder.show(); }
-  if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on')) draw.toggle(); }
+  if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on') && $('settings').classList.contains('hidden') && (!canvasOn() || canvas.isTyping())) drawAtCursor(ed()); }
   if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') ? closeUniverse() : openUniverse(); }
   if (e.key === 'Escape' && $('uni').classList.contains('on')) closeUniverse();
 });
-addEventListener('beforeunload', () => { if (saveTimer) save(); if (spotT) spotNow(); draw.flush(); });
+addEventListener('beforeunload', () => { sketcher.finish(); if (canvasOn()) canvas.flush(); if (saveTimer) save(); if (spotT) spotNow(); });
 
 /* ---------- start ---------- */
 async function start() {
@@ -762,6 +799,7 @@ async function start() {
     await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic, Ctrl+H → highlight\n- Tab / Shift+Tab → indent, sub-points\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
     await refresh();
   }
+  if (settings.lastCanvas && canvases.some((c) => c.name === settings.lastCanvas)) { await openCanvas(settings.lastCanvas); if (canvasOn()) return; }
   const last = notes.find((n) => n.name === settings.last);
   openNote((last || notes[0]).name);
 }
@@ -774,7 +812,7 @@ api.onUpdateReady?.((v) => {
   const t = document.createElement('div');
   t.className = 'update-toast glass';
   t.innerHTML = `<span>wrayt ${v} is ready</span><button>Restart</button>`;
-  t.querySelector('button').onclick = async () => { if (saveTimer) await save(); draw.flush(); api.installUpdate(); };
+  t.querySelector('button').onclick = async () => { await leaveAll(); api.installUpdate(); };
   document.body.append(t);
   requestAnimationFrame(() => t.classList.add('show'));
 });
@@ -785,7 +823,7 @@ const prefs = JSON.parse(localStorage.getItem('simpl.prefs') || '{}');
 const savePrefs = () => localStorage.setItem('simpl.prefs', JSON.stringify(prefs));
 function applySpell() {
   const on = !!prefs.spellcheck;
-  editor.view.dom.setAttribute('spellcheck', on);
+  [editor.view.dom, ...$('cv').querySelectorAll('.ProseMirror')].forEach((x) => x.setAttribute('spellcheck', on));
   $('title').spellcheck = on;
   $('tglSpell').classList.toggle('on', on);
   $('tglSpell').setAttribute('aria-checked', on);
@@ -893,20 +931,26 @@ function toast(text, button, onClick) {
 // toDir: part of a batch (saved into the folder picked once, no dialog, no toast); returns the file
 async function exportPdf(toDir) {
   toDir = toDir === true;
-  if (exporting || !current) return;
+  if (exporting || (!current && !canvasOn())) return;
   exporting = true;
   try {
-    if (saveTimer) await save();
-    draw.flush(); draw.off(); hidePop(); hideMenu();
+    await leaveAll();
+    popups.hide(); hideMenu();
     side.classList.remove('open');
     if (!api.exportPdf) { window.print(); return; } // browser preview
     // measure the note at 100% zoom so the PDF matches the real size
     const z = prefs.zoom || 1;
     if (z !== 1) api.setZoom(1);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (canvasOn()) {
+      const css = document.documentElement.style; let file;
+      try { file = await canvas.print((w, h) => { css.setProperty('--pdf-w', w + 'px'); css.setProperty('--pdf-h', h + 'px'); return api.exportPdf(canvas.name, w, h, false); }); }
+      finally { css.removeProperty('--pdf-w'); css.removeProperty('--pdf-h'); if (z !== 1) api.setZoom(z); }
+      if (file) toast('PDF saved', 'Open', () => api.openPdf());
+      return file;
+    }
     const page = document.querySelector('.page');
-    const inkBottom = draw.bottom();
-    const height = Math.ceil(Math.max(page.offsetHeight - innerHeight * 0.4 + 80, inkBottom + 60)); // drop the empty writing space at the bottom
+    const height = Math.ceil(page.offsetHeight - innerHeight * 0.4 + 80); // drop the empty writing space at the bottom
     document.documentElement.style.setProperty('--pdf-h', height + 'px'); // clip so nothing spills onto a 2nd page
     editor.commands.blur(); window.getSelection()?.removeAllRanges(); // no caret in the PDF
     let file;
@@ -947,15 +991,14 @@ $('exGo').addEventListener('click', async () => {
   if (!list.length || !api.pickPdfDir) return;
   if (!(await api.pickPdfDir())) return;
   $('settings').classList.add('hidden');
-  const back = current; let done = 0;
+  const back = current, backTo = canvas.name; let done = 0;
   for (const name of list) {
     flash(`Exporting ${done + 1} / ${list.length}…`);
     await openNote(name);
     // let the pictures load so they're in the PDF
-    const imgs = [...editor.view.dom.querySelectorAll('img')].filter((i) => !i.complete);
-    await Promise.all(imgs.map((i) => new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 3000); })));
+    await picturesLoaded(editor, 3000);
     if (await exportPdf(true)) done++;
   }
-  if (back && back !== current) await openNote(back);
+  if (backTo) await openCanvas(backTo); else if (back && back !== current) await openNote(back);
   toast(`${done} PDF${done === 1 ? '' : 's'} saved`, 'Open folder', () => api.openPdfDir());
 });

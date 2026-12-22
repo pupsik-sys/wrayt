@@ -2,13 +2,17 @@
 // Saved in the .md as <img src="attachments/x.png" width="420" height="300" data-float="left">.
 // float: null = centred on its own line, 'left' / 'right' = text flows beside it.
 // Several images floated the same way sit next to each other in a row.
+// A drawing (Ctrl+D) is the same thing with data-ink: an SVG in attachments/ shown as live ink, that you can go on
+// drawing on (double-click). data-x = how far from the left it stands (in %), where you drew it.
 import Image from '@tiptap/extension-image';
 import { NodeSelection } from '@tiptap/pm/state';
+import { NS, inkBody, scaleInk } from './ink.js';
+import { scaleOf } from './sketch.js';
 
 const MIN = 60;
 const isLocal = (src) => !/^(https?:|data:|blob:)/.test(src || '');
 
-export function createImageExtension(api, { flash } = {}) {
+export function createImageExtension(api, { flash, sketcher } = {}) {
   return Image.extend({
     inline: false,
     group: 'block',
@@ -33,6 +37,12 @@ export function createImageExtension(api, { flash } = {}) {
           parseHTML: (el) => (['left', 'right'].includes(el.getAttribute('data-float')) ? el.getAttribute('data-float') : null),
           renderHTML: (a) => (a.float ? { 'data-float': a.float } : {}),
         },
+        ink: { default: false, parseHTML: (el) => el.hasAttribute('data-ink'), renderHTML: (a) => (a.ink ? { 'data-ink': '' } : {}) },
+        x: {
+          default: null,
+          parseHTML: (el) => { const x = parseFloat(el.getAttribute('data-x')); return x >= 0 && x <= 100 ? x : null; },
+          renderHTML: (a) => (a.x !== null ? { 'data-x': a.x } : {}),
+        },
       };
     },
 
@@ -40,9 +50,10 @@ export function createImageExtension(api, { flash } = {}) {
       return {
         markdown: {
           serialize(state, node) {
-            const { src, alt, width, height, float, crop } = node.attrs;
+            const { src, alt, width, height, float, crop, ink, x } = node.attrs;
+            if (ink && !src) return; // a drawing that's still being drawn
             const q = (s) => String(s).replace(/"/g, '&quot;');
-            state.write(`<img src="${q(src)}"${alt ? ` alt="${q(alt)}"` : ''}${width ? ` width="${width}"` : ''}${height ? ` height="${height}"` : ''}${float ? ` data-float="${float}"` : ''}${crop ? ` data-crop="${crop}"` : ''}>`);
+            state.write(`<img src="${q(src)}"${alt ? ` alt="${q(alt)}"` : ''}${width ? ` width="${width}"` : ''}${height ? ` height="${height}"` : ''}${float ? ` data-float="${float}"` : ''}${crop ? ` data-crop="${crop}"` : ''}${ink ? ' data-ink=""' : ''}${x !== null && x !== undefined ? ` data-x="${x}"` : ''}>`);
             state.closeBlock(node);
           },
           parse: {},
@@ -62,7 +73,11 @@ export function createImageExtension(api, { flash } = {}) {
         frame.className = 'img-frame';
         const img = document.createElement('img');
         img.draggable = false;
-        frame.append(img);
+        const isInk = !!node.attrs.ink;
+        const pen = isInk ? document.createElementNS(NS, 'svg') : null;
+        let art = null, shown = null; // the drawing on show, and the file it came from
+        frame.append(pen || img);
+        if (isInk) wrap.classList.add('ink');
         box.append(frame);
         for (const h of ['e', 's', 'se', 'sw', 'w']) {
           const d = document.createElement('i');
@@ -75,7 +90,7 @@ export function createImageExtension(api, { flash } = {}) {
         // small glass toolbar: place left / centre / right, copy
         const tools = document.createElement('div');
         tools.className = 'img-tools glass';
-        tools.innerHTML = `<button data-place="left" title="Left, text beside">⇤</button><button data-place="" title="Centre">▣</button><button data-place="right" title="Right, text beside">⇥</button><span></span><button data-copy title="Copy image">⧉</button>`;
+        tools.innerHTML = `<button data-place="left" title="Left, text beside">⇤</button><button data-place="" title="Centre">▣</button><button data-place="right" title="Right, text beside">⇥</button><span></span><button data-copy title="Copy as a picture">⧉</button>${isInk ? '<button data-draw title="Draw more (double-click)">✎</button>' : ''}`;
         box.append(tools);
         wrap.append(box);
 
@@ -86,7 +101,30 @@ export function createImageExtension(api, { flash } = {}) {
         const cropOf = (a) => (a.crop ? a.crop.split(' ').map(Number) : null);
         let cropping = null;
 
+        const paintPlace = () => {
+          wrap.classList.toggle('float-left', attrs.float === 'left');
+          wrap.classList.toggle('float-right', attrs.float === 'right');
+          const x = attrs.float ? null : attrs.x;
+          wrap.classList.toggle('placed', x !== null);
+          box.style.marginLeft = x !== null ? x + '%' : '';
+          box.style.maxWidth = x !== null ? 100 - x + '%' : '';
+          tools.querySelectorAll('[data-place]').forEach((b) => b.classList.toggle('on', (b.dataset.place || null) === attrs.float && x === null));
+        };
+        function paintInk() {
+          const src = attrs.src;
+          if (src && src !== shown) {
+            const now = sketcher?.peek(src);
+            if (now === undefined) { sketcher?.get(src).then(() => { if (attrs.src === src) paintInk(); }); return paintPlace(); }
+            shown = src; art = now;
+            wrap.classList.toggle('lost', !art);
+            if (art) { pen.setAttribute('viewBox', `0 0 ${art.w} ${art.h}`); pen.innerHTML = inkBody(art); }
+          }
+          box.style.width = (attrs.width || art?.w || 200) + 'px';
+          frame.style.aspectRatio = art ? `${art.w} / ${art.h}` : '3 / 1';
+          paintPlace();
+        }
         function paint() {
+          if (isInk) return paintInk();
           if (cropping) return;
           const src = isLocal(attrs.src) ? api.imageUrl(attrs.src) : attrs.src;
           if (img.getAttribute('src') !== src) img.src = src;
@@ -104,16 +142,56 @@ export function createImageExtension(api, { flash } = {}) {
             frame.style.aspectRatio = attrs.width && attrs.height ? `${attrs.width} / ${attrs.height}` : '';
             Object.assign(img.style, { width: '', maxWidth: '', height: attrs.width && attrs.height ? '100%' : '', marginLeft: '', marginTop: '' });
           }
-          wrap.classList.toggle('float-left', attrs.float === 'left');
-          wrap.classList.toggle('float-right', attrs.float === 'right');
-          tools.querySelectorAll('[data-place]').forEach((b) => b.classList.toggle('on', (b.dataset.place || null) === attrs.float));
+          paintPlace();
         }
+
+        /* ---- a drawing: open its space to draw on it ---- */
+        // more: { fresh(attrs, pos) } when it's a new drawing that isn't part of the note yet
+        function drawOn(more = {}) {
+          if (!editor.isEditable || !sketcher || !isInk) return;
+          const old = { ...attrs }, was = art ? box.getBoundingClientRect() : null;
+          wrap.classList.add('sketching');
+          const k0 = scaleOf(wrap), col = wrap.clientWidth, room = wrap.getBoundingClientRect(), top = art ? 40 : 0;
+          const k = art ? was.width / k0 / art.w : 1;
+          const ink = art ? scaleInk(art, k, Math.max(0, (was.left - room.left) / k0), top) : null;
+          const pane = wrap.closest('.scroll, .cv-note-body');
+          if (ink && pane) pane.scrollTop += top; // room above the ink opens upwards: the ink stays where it is
+          sketcher.open({
+            wrap, ink, height: Math.max(260, art ? art.h * k + top + 110 : 0),
+            onDone(t) {
+              wrap.classList.remove('sketching');
+              const pos = getPos();
+              if (typeof pos !== 'number') return;
+              const width = t && Math.min(col, t.w);
+              const next = t && { ...old, ink: true, width, height: null, crop: null, src: sketcher.save({ w: t.w, h: t.h, strokes: t.strokes, texts: t.texts }).src,
+                x: old.float ? null : Math.round(Math.max(0, Math.min(100 - (width / col) * 100, (t.x / col) * 100)) * 10) / 10 };
+              const before = pane?.scrollTop || 0;
+              let dom = wrap;
+              if (more.fresh) dom = more.fresh(next, pos);
+              else if (!t) editor.view.dispatch(editor.view.state.tr.delete(pos, pos + 1));
+              else { sketcher.retire(old.src); set(next); }
+              if (!t || !dom) return;
+              // the space closes around the ink: glide the last bit instead of jumping
+              if (pane) pane.scrollTop = Math.max(0, before - t.y);
+              const moved = t.y - (before - (pane?.scrollTop || 0));
+              if (Math.abs(moved) > 1) dom.firstChild?.animate?.([{ transform: `translateY(${moved}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.9,.2,1)' });
+            },
+          });
+        }
+        wrap._draw = drawOn;
+        if (isInk) frame.addEventListener('dblclick', (e) => { e.preventDefault(); e.stopPropagation(); drawOn(); });
         img.addEventListener('load', paint); // a crop needs the picture's real size
         paint();
 
         tools.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
         tools.addEventListener('click', async (e) => {
           const b = e.target.closest('button'); if (!b) return;
+          if ('draw' in b.dataset) return drawOn();
+          if ('copy' in b.dataset && isInk) {
+            const ok = art && api.copyPng && (await sketcher.png(art).then((p) => api.copyPng(p)).catch(() => false));
+            flash?.(ok ? 'Drawing copied as a picture' : 'Couldn’t copy this drawing');
+            return;
+          }
           if ('copy' in b.dataset) {
             const ok = isLocal(attrs.src) && (await api.copyImage(attrs.src).catch(() => false));
             flash?.(ok ? 'Image copied' : 'Couldn’t copy this image');
@@ -122,40 +200,43 @@ export function createImageExtension(api, { flash } = {}) {
           const place = b.dataset.place || null;
           // a floated image starts at half the page so text has room beside it
           const half = Math.round(editor.view.dom.clientWidth * 0.48);
-          set({ float: place, width: place && !attrs.width ? half : attrs.width });
+          set({ float: place, x: null, width: place && !attrs.width ? half : attrs.width });
         });
 
         box.addEventListener('pointerdown', (e) => {
           const h = e.target.dataset?.h;
           if (!h || !editor.isEditable || cropping) return;
           e.preventDefault(); e.stopPropagation();
-          const startX = e.clientX, startY = e.clientY;
+          const startX = e.clientX, startY = e.clientY, zoom = scaleOf(box);
           const w0 = frame.offsetWidth, h0 = frame.offsetHeight, ratio = h0 / w0;
-          const maxW = editor.view.dom.clientWidth;
-          const k = attrs.float ? 1 : 2; // centred → both sides grow
+          const placed = !attrs.float && attrs.x !== null, col = wrap.clientWidth, left0 = placed ? (attrs.x / 100) * col : 0;
+          const fromLeft = placed && (h === 'w' || h === 'sw'); // its right side stays put
+          const maxW = placed ? (fromLeft ? left0 + w0 : col - left0) : editor.view.dom.clientWidth;
+          const k = attrs.float || placed ? 1 : 2; // centred → both sides grow
           let w = w0, hh = attrs.height ? h0 : null;
           box.classList.add('resizing');
           const move = (ev) => {
-            const dx = (ev.clientX - startX) * (h === 'sw' || h === 'w' ? -1 : 1) * k;
-            const dy = ev.clientY - startY;
+            const dx = ((ev.clientX - startX) / zoom) * (h === 'sw' || h === 'w' ? -1 : 1) * k;
+            const dy = (ev.clientY - startY) / zoom;
             if (h === 'e' || h === 'w') { w = Math.max(MIN, Math.min(maxW, w0 + dx)); }
             else if (h === 's') { hh = Math.max(MIN, h0 + dy); w = w0; }
             else { w = Math.max(MIN, Math.min(maxW, w0 + dx)); hh = attrs.height ? Math.round(w * ratio) : null; }
             box.style.width = w + 'px';
+            if (fromLeft) { box.style.marginLeft = left0 + w0 - w + 'px'; box.style.maxWidth = 'none'; }
             if (hh) { frame.style.aspectRatio = `${w} / ${hh}`; img.style.height = '100%'; }
             size.textContent = `${Math.round(w)} × ${Math.round(hh || frame.offsetHeight)}`;
           };
           const up = () => {
             removeEventListener('pointermove', move); removeEventListener('pointerup', up);
             box.classList.remove('resizing');
-            set({ width: Math.round(w), height: hh ? Math.round(hh) : null });
+            set({ width: Math.round(w), height: hh ? Math.round(hh) : null, ...(fromLeft ? { x: Math.round(((left0 + w0 - w) / col) * 1000) / 10 } : {}) });
           };
           addEventListener('pointermove', move); addEventListener('pointerup', up);
         });
 
         /* ---- crop: double-click the picture, drag the edges, Enter (or click elsewhere) to keep it ---- */
         function startCrop() {
-          if (cropping || !editor.isEditable || !img.naturalWidth) return;
+          if (cropping || isInk || !editor.isEditable || !img.naturalWidth) return;
           const [x, y, w, h] = cropOf(attrs) || [0, 0, 1, 1];
           const shown = frame.offsetWidth, colW = editor.view.dom.clientWidth;
           // the whole picture at the same scale (or as wide as the page allows) while you crop
@@ -207,9 +288,9 @@ export function createImageExtension(api, { flash } = {}) {
           e.preventDefault(); e.stopPropagation();
           const c = e.target.dataset?.c || (e.target === cropping.rect ? 'move' : null);
           if (!c) return;
-          const W = frame.offsetWidth, H = frame.offsetHeight, sx = e.clientX, sy = e.clientY, r0 = cropping.r.slice(), M = 0.04;
+          const W = frame.offsetWidth, H = frame.offsetHeight, sx = e.clientX, sy = e.clientY, r0 = cropping.r.slice(), M = 0.04, zoom = scaleOf(box);
           const move = (ev) => {
-            const dx = (ev.clientX - sx) / W, dy = (ev.clientY - sy) / H;
+            const dx = (ev.clientX - sx) / zoom / W, dy = (ev.clientY - sy) / zoom / H;
             let [x, y, w, h] = r0;
             if (c === 'move') { x = Math.min(1 - w, Math.max(0, x + dx)); y = Math.min(1 - h, Math.max(0, y + dy)); }
             else {
@@ -228,12 +309,12 @@ export function createImageExtension(api, { flash } = {}) {
         return {
           dom: wrap,
           update(n) {
-            if (n.type !== node.type) return false;
+            if (n.type !== node.type || !!n.attrs.ink !== isInk) return false;
             attrs = n.attrs; paint(); return true;
           },
           selectNode() { wrap.classList.add('selected'); },
           deselectNode() { wrap.classList.remove('selected'); },
-          stopEvent: (e) => !!cropping || !!e.target.dataset?.h || !!e.target.closest?.('.img-tools'),
+          stopEvent: (e) => !!cropping || !!e.target.dataset?.h || !!e.target.closest?.('.img-tools, .sk-space'),
           ignoreMutation: () => true,
           destroy() { endCrop(false); },
         };
@@ -263,6 +344,7 @@ export function handleImagePaste(editor, api, e, flash) {
   if (files.length) { insertImageFiles(editor, api, files).catch(() => flash('Couldn’t paste that image')); return true; }
   const text = dt.getData('text/plain'), html = dt.getData('text/html');
   const src = (html.match(/<img[^>]+src=["']([^"']+)["']/i) || [])[1];
+  if (/<img[^>]+data-ink/i.test(html)) return false; // a drawing copied in wrayt: paste it as a drawing
   // nothing to paste as text → the image lives on the Windows clipboard (or it's a picture from a web page)
   if (!text.trim() && (src || !html.trim())) {
     (async () => {
@@ -306,7 +388,7 @@ export function localizeImages(editor, api) {
 // Copy a selected image → a real picture on the clipboard
 export function handleImageCopy(editor, api, e) {
   const sel = editor.state.selection;
-  if (!(sel instanceof NodeSelection) || sel.node.type.name !== 'image' || !isLocal(sel.node.attrs.src) || !api.copyImage) return false;
+  if (!(sel instanceof NodeSelection) || sel.node.type.name !== 'image' || sel.node.attrs.ink || !isLocal(sel.node.attrs.src) || !api.copyImage) return false;
   e.preventDefault();
   api.copyImage(sel.node.attrs.src);
   return true;
@@ -329,9 +411,9 @@ export function handleImageDrop(view, e, slice, moved) {
   let tr = view.state.tr.delete(sel.from, sel.to);
   const at = tr.mapping.map(tpos);
   const fl = tnode.attrs.float || 'left';
-  tr = tr.setNodeMarkup(at, undefined, { ...tnode.attrs, float: fl, width: tnode.attrs.width || half });
+  tr = tr.setNodeMarkup(at, undefined, { ...tnode.attrs, float: fl, x: null, width: tnode.attrs.width || half });
   const ins = before ? at : at + tnode.nodeSize;
-  tr = tr.insert(ins, dragged.type.create({ ...dragged.attrs, float: fl, width: dragged.attrs.width || half }));
+  tr = tr.insert(ins, dragged.type.create({ ...dragged.attrs, float: fl, x: null, width: dragged.attrs.width || half }));
   view.dispatch(tr);
   e.preventDefault();
   return true;

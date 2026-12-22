@@ -66,7 +66,7 @@ export const ClickToWrite = Extension.create({
         const scroll = view.dom.closest('.scroll');
         const onDown = (e) => {
           if (e.button !== 0 || view.dom.contains(e.target) || !scroll.contains(e.target)) return;
-          if (e.target.closest('textarea,input,button,.img-wrap,.fold-head,#tableInk,svg')) return;
+          if (e.target.closest('textarea,input,button,.img-wrap,.fold-head,.sk-space,svg')) return;
           const r = view.dom.getBoundingClientRect();
           if (e.clientY < r.bottom) return; // only the empty page under the last line
           const blocks = topBlocks(view);
