@@ -759,9 +759,10 @@ async function openCanvas(name, how) {
   if (canvas.name === name) return;
   const mine = ++turn;
   await leaveAll();
-  await Promise.all(making.values()); await refresh(); // the note windows show what's really on disk
+  let text; // the note windows show what's really on disk
+  try { await Promise.all(making.values()); await refresh(); text = await api.readCanvas(name); } catch { return cloud.say(`“${name}” can’t be read right now. Try again in a moment.`); }
   if (mine !== turn) return;
-  try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); cloud.canvasOpened(text); }
+  try { await canvas.open(name, text, how); cloud.canvasOpened(text); }
   catch { flash('This canvas can’t be opened, its file is damaged'); return; }
   current = null; popups.hide(); editor.view.dom.blur();
   document.body.classList.add('canvas-on');
@@ -778,7 +779,8 @@ async function bringOld(name) {
 }
 async function leaveCanvas() { await canvas.close(); document.body.classList.remove('canvas-on'); }
 $('newCanvas').addEventListener('click', async () => {
-  const name = await api.createCanvas('Canvas'); await refresh();
+  const name = await api.createCanvas('Canvas').catch(() => null); if (!name) return cloud.say('A new canvas isn’t possible right now, the vault can’t be reached.');
+  await refresh();
   side.classList.remove('open'); openCanvas(name, { rename: true });
 });
 $('canvases').addEventListener('click', (e) => { const d = e.target.closest('[data-canvas]'); if (d) openCanvas(d.dataset.canvas); });

@@ -195,22 +195,22 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
   /* ---------- settings.json ---------- */
   let heldSettings = null;
   async function readSettings(file) {
-    let text; try { text = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { text: '', data: {} }; throw e; }
+    let text; try { text = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { text: '', data: null }; throw e; }
     try { const data = JSON.parse(text); if (isMap(data)) return { text, data }; } catch {}
     if (text.trim()) await fs.copyFile(file, file.replace(/\.json$/, '.broken.json')).catch(() => {}); // damaged: keep it aside, start over
-    return { text, data: {} };
+    return { text, data: null };
   }
   const saveSettings = (file, mine, base) => order(file, () => storeSettings(file, mine, base));
   async function storeSettings(file, mine, base) {
     if (heldSettings?.file === file) base = heldSettings.base;
     try {
-      const { text, data } = await readSettings(file), out = J(data) === J(base) ? mine : merge3(base, mine, data);
+      const { text, data } = await readSettings(file), out = !data || J(data) === J(base) ? mine : merge3(base, mine, data); // (no file, or a damaged one: then ours is all there is)
       await put(file, J(out, null, 2), text);
       heldSettings = null;
       if (J(out) !== J(mine)) tell({ type: 'outside', settings: true });
     } catch { heldSettings = { file, mine, base }; if (vault && !(await there(vault))) lost(); retryLater(); }
   }
-  const getSettings = async (file) => { await queues.get(file)?.catch(() => {}); return heldSettings?.file === file ? heldSettings.mine : (await readSettings(file)).data; };
+  const getSettings = async (file) => { await queues.get(file)?.catch(() => {}); return heldSettings?.file === file ? heldSettings.mine : (await readSettings(file)).data || {}; };
 
   /* ---------- reading ---------- */
   async function read(file) {
@@ -364,12 +364,16 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
     if (held.has(file) || !(await there(vault))) throw new Error('Can’t be deleted right now');
     try { await trashItem(file); } catch {}
     if (!(await there(file))) { await mark(file); return {}; }
+    return away(file);
+  });
+  async function away(file) {
     const bin = path.join(vault, '.trash'), ext = path.extname(file), name = nameOf(file);
     await fs.mkdir(bin).catch((e) => { if (e.code !== 'EEXIST') throw e; });
     let to = path.join(bin, name + ext); for (let i = 2; await there(to); i++) to = path.join(bin, `${name} (${i})${ext}`);
     await fs.rename(file, to); await mark(file);
     return { folder: '.trash' };
-  });
+  }
+  const putAway = (file) => order(file, () => away(file)); // straight into the vault's own bin
 
   /* ---------- the next start ---------- */
   // what couldn't be saved last time goes into the vault now. → [{ name, as, canvas }]: `as` if the note is a different
@@ -399,7 +403,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
     return out.sort((a, b) => a.s.at - b.s.at);
   }
   // how many texts of this vault wait to get back into it
-  const rescued = async (dir) => (await slips()).filter(({ s }) => sameDir(s.vault, dir)).length;
+  const rescued = async (dir) => (await slips()).filter(({ s }) => sameDir(s.vault, dir) && isPage(s.file)).length;
 
   // quitting: let the last saves finish, and write down what doesn't get there
   async function finish(ms = 3000) {
@@ -408,7 +412,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
   }
 
   return {
-    saveText, saveSettings, getSettings, read, list, rename, make, trash, use, check, retry, restore, rescued, finish, settled, unwatch,
+    saveText, saveSettings, getSettings, read, list, rename, make, trash, putAway, use, check, retry, restore, rescued, finish, settled, unwatch,
     write: (file, data) => order(file, () => put(file, data)), // the app's own files
     get busy() { return pending.size > 0; }, get waiting() { return held.size > 0 || slow.size > 0; }, get lost() { return isLost; },
   };

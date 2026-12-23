@@ -6,10 +6,13 @@
 /* waiting for the drive */
 #waiting .logo{animation:cloud-breathe 3.2s ease-in-out infinite}
 @keyframes cloud-breathe{50%{opacity:.45}}
-#waiting p{margin-bottom:12px}
+#waiting p{margin-bottom:12px;text-wrap:balance}
 #waiting p:empty{display:none}
 #waitPath{font-size:12px;overflow-wrap:anywhere}
 #waitOther{margin-top:12px}
+
+/* a note window on a canvas whose note can't be read yet: it isn't gone */
+.cloud-unread .cv-note.gone .cv-note-body::after{content:'This note can’t be shown right now'}
 
 /* its row in the settings */
 #cloudRow .set-sub{white-space:normal;line-height:1.45}

@@ -180,3 +180,10 @@ test('a file that disappears while listing doesn’t spoil the list', async (t) 
   fsp.stat = async (x, ...a) => { if (/[BD]\.(md|canvas)$/.test(String(x))) fs.rmSync(x, { force: true }); return real(x, ...a); };
   try { assert.deepEqual((await f.list(vault, '.md')).map((n) => n.name), ['A']); assert.deepEqual((await f.list(p('canvases'), '.canvas')).map((n) => n.name), ['C']); } finally { fsp.stat = real; }
 });
+
+test('settings that are gone or damaged are written whole, not only what changed', async (t) => {
+  const { f, p, has } = setup(t, {}), s = p('.simpl/settings.json'), all = { parents: { B: 'A' }, last: 'A' };
+  await f.saveSettings(s, { ...all, last: 'B' }, all); assert.deepEqual(JSON.parse(has('.simpl/settings.json')), { parents: { B: 'A' }, last: 'B' });
+  fs.writeFileSync(s, '{"par'); await f.saveSettings(s, { ...all, last: 'C' }, all); assert.deepEqual(JSON.parse(has('.simpl/settings.json')), { parents: { B: 'A' }, last: 'C' });
+  assert.equal(has('.simpl/settings.broken.json'), '{"par');
+});

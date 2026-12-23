@@ -110,8 +110,8 @@ async function setVault(dir, from) {
   if (cloud.isPart(dir)) throw new Error('Not a complete vault');
   await fs.mkdir(path.join(dir, '.simpl')).catch((e) => { if (e.code !== 'EEXIST') throw e; });
   const cfg = await readJSON(configFile(), {});
-  // is it in a synced folder? A vault we know answers from last time, and is looked at again in a moment
-  const look = findClouds(), known = cfg.clouds?.[dir];
+  // is it in a synced folder? (a vault we know: the answer from last time)
+  const known = cfg.clouds?.[dir], look = findClouds(known ? 300 : 2000);
   if (!known) await look;
   const c = known || cloudOf(dir);
   vault = dir; vaultCloud = c; files.use(dir); movedFrom = from || null;
@@ -164,7 +164,7 @@ ipcMain.handle('vault:restore', () => (vault ? files.restore(movedFrom) : []));
 let moving = null; // { stop } while it runs
 ipcMain.handle('cloud:state', async () => {
   const list = await findClouds();
-  if (vault && !vaultCloud) vaultCloud = cloudOf(vault);
+  if (vault && !vaultCloud && (vaultCloud = cloudOf(vault))) { const cfg = await readJSON(configFile(), {}); await writeJSON(configFile(), { ...cfg, clouds: { ...cfg.clouds, [vault]: vaultCloud } }); }
   return { found: list.map((f) => ({ id: f.id, kind: f.kind, label: f.label })), here: vaultCloud?.label || null, name: vault ? path.basename(vault) || 'notes' : '' };
 });
 // how: 'copy' · 'beside' (under a free name) · 'open' (the one that's already there). → { ok } · { exists, free } · { error, … }
@@ -270,7 +270,8 @@ ipcMain.handle('sketch:write', async (_, rel, svg) => {
   await subdir('attachments').catch(() => {}); // (the vault is away: files.js keeps the drawing until it's back)
   return files.saveText(sketchPath(rel), svg);
 });
-ipcMain.handle('sketch:drop', async (_, rel) => { try { await fs.unlink(sketchPath(rel)); } catch {} });
+// (in a synced vault it's only put away: a note that comes from another computer in a moment may still show it)
+ipcMain.handle('sketch:drop', async (_, rel) => { const file = sketchPath(rel); try { await (vaultCloud ? files.putAway(file) : fs.unlink(file)); } catch {} });
 
 /* ---------- canvases: vault/canvases/<name>.canvas (the open JSON Canvas format) ---------- */
 const canvasPath = (name) => inVault(path.join('canvases', noteName(name) + '.canvas'));
@@ -486,9 +487,10 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 // a save still being written when you quit: finish it first (at most 3 s, then it's written down for the next start)
-let quitting = false;
-app.on('before-quit', (e) => {
-  if (quitting || !files.busy) return;
-  e.preventDefault(); quitting = true;
-  files.finish(3000).then(() => app.quit());
+// (asked twice: a window that closes because of the quit saves once more)
+let done = false;
+for (const when of ['before-quit', 'will-quit']) app.on(when, (e) => {
+  if (done || !files.busy) return;
+  e.preventDefault();
+  files.finish(3000).then(() => { done = files.busy; app.quit(); });
 });

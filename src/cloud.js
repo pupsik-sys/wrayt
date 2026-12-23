@@ -53,6 +53,7 @@ export function createCloud(api, app) {
   let page = '';            // the note on the writing page, as its file was last read or saved
   let board = '', plain;    // the open canvas · plain: how wrayt itself would write that same file
   const wins = new Map();   // the notes in windows on the canvas
+  const dark = new Set();   // notes that couldn't be read when that canvas wanted to show them
   // sends a text to its file, together with what it's based on. → was it saved (false: not yet, the main process keeps trying)
   async function send(write, name, text, was, back) { try { return !(await write(name, text, was))?.later; } catch (e) { back(); throw e; } }
   const savePage = (name, text) => { const was = page; page = text; return send(api.write, name, text, was, () => { if (page === text) page = was; }); };
@@ -64,7 +65,8 @@ export function createCloud(api, app) {
     const was = board; board = text; plain = null;
     return send(api.writeCanvas, name, text, was, () => { if (board === text) board = was; });
   }
-  function canvasOpened(text) { board = text; plain = undefined; }
+  function canvasOpened(text) { board = text; plain = undefined; dark.clear(); for (const n of app.notes()) if (n.unread) dark.add(n.name); hazy(); }
+  const hazy = () => document.body.classList.toggle('cloud-unread', app.notes().some((n) => n.unread)); // (an empty window says why, see cloud.css)
 
   /* ---------- one quiet line ---------- */
   const line = document.createElement('div'); line.className = 'cloud-say'; line.setAttribute('role', 'status'); document.body.append(line);
@@ -92,7 +94,7 @@ export function createCloud(api, app) {
     if (t.pictures) for (const i of document.images) if (i.complete && !i.naturalWidth && i.src.startsWith('vault:')) i.src = i.getAttribute('src'); // pictures that arrived after their note
     if (!t.files) return;
     const was = { page, board, wins: new Map(wins), names: new Set(app.notes().map((n) => n.name)) };
-    try { await app.refresh(); } catch { return later(); }
+    try { await app.refresh(); hazy(); } catch { return later(); }
     if (app.busy()) return later(); // (you started typing meanwhile)
     const notes = app.notes(), current = app.current(), canvas = app.canvas();
     if (current && page === was.page) {
@@ -106,7 +108,13 @@ export function createCloud(api, app) {
     }
     if (!canvas.isOpen) return;
     const c = app.canvases().find((x) => x.name === canvas.name);
-    if (c && !c.unread && board === was.board && !same(c.text, board)) { try { await canvas.open(c.name, c.text); canvasOpened(c.text); } catch {} return; } // (a damaged or half-arrived file: leave what's open)
+    const again = async (text) => { try { await canvas.open(canvas.name, text); canvasOpened(text); } catch {} }; // (a damaged or half-arrived file: what's open stays)
+    if (c && !c.unread && board === was.board && !same(c.text, board)) return again(c.text);
+    // notes that can be read now, or are new: does a window wait for one?
+    for (const n of notes) if (!was.names.has(n.name)) dark.add(n.name);
+    const lit = notes.filter((n) => dark.has(n.name) && !n.unread).map((n) => n.name);
+    if (lit.length && canvas.isTyping()) { todo.files = true; soon(3000); }
+    else if (lit.length) { for (const n of lit) dark.delete(n); if (parse(board).items.some((it) => lit.includes(it.note))) return again(board); }
     for (const [name, text] of was.wins) {
       const n = notes.find((x) => x.name === name);
       if (n && !n.unread && wins.get(name) === text && !same(n.text, text)) { wins.set(name, n.text); canvas.noteChanged(name, n.text); }
@@ -130,7 +138,7 @@ export function createCloud(api, app) {
   };
   $('waitOther').addEventListener('click', (e) => { e.stopPropagation(); const r = $('waitOther').getBoundingClientRect(); app.menu(r.left, r.bottom + 8); });
   async function arrived(vault) {
-    clearTimeout(waitT); away = false; todo = {}; $('waiting').classList.add('hidden');
+    clearTimeout(waitT); away = false; todo = {}; if (!$('waiting').classList.contains('hidden')) { $('waiting').classList.add('hidden'); $('ctx').classList.add('hidden'); }
     where = (await api.vaultClouds?.())?.[vault] || '';
   }
   // notes that were here before and aren't now: the drive is there, but still busy finding its files (for 10 s at most)
@@ -142,7 +150,7 @@ export function createCloud(api, app) {
   function restored() {
     const list = kept; kept = []; if (!list.length) return;
     const one = list[0], name = one.as || one.name, t = document.createElement('div'); t.className = 'update-toast glass cloud-back';
-    const text = document.createElement('span'); text.textContent = `What you wrote last couldn’t be saved then. It’s back, in ${list.map((x) => `“${x.as || x.name}”`).join(', ')}.`;
+    const text = document.createElement('span'); text.textContent = `What you wrote last couldn’t be saved at the time. It’s back, in ${list.map((x) => `“${x.as || x.name}”`).join(', ')}.`;
     const button = (label, run) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { t.remove(); run?.(); }; return b; };
     t.append(text, button('Open', () => (one.canvas ? app.openCanvas(name) : app.open(name))), button('OK'));
     document.body.append(t); requestAnimationFrame(() => t.classList.add('show'));
@@ -156,29 +164,31 @@ export function createCloud(api, app) {
 
   /* ---------- Settings → General ---------- */
   let now = null;
-  const list = (names) => (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]);
+  let asking = null; // the dialog, while it asks where to
   async function showRow() {
     now = await api.cloudState?.(); if (!now) return $('cloudRow').classList.add('hidden');
     const names = now.found.map((f) => f.label), google = now.found.some((f) => f.kind === 'google');
     $('cloudName').textContent = now.here || (names.length > google ? 'Cloud' : 'Google Drive');
     $('cloudSub').textContent = now.here ? `This vault is in ${now.here}` : !names.length ? 'Install Google’s free Drive for desktop, then your vault can live there'
-      : names.length > google ? `${list(names)} ${names.length > 1 ? 'are' : 'is'} on this computer. Your vault isn’t in there yet` : 'A backup, on all your computers';
+      : names.length > google ? `Keep your vault in ${[...new Set(['Google Drive', ...names])].join(' or ')}` : 'A backup, on all your computers';
     $('cloudGo').textContent = now.here ? 'Show folder' : names.length ? 'Move my vault there' : 'Get it';
   }
+  // back from installing Google Drive: it's in the list now
+  addEventListener('focus', async () => { if (!$('settings').classList.contains('hidden')) { await showRow(); asking?.(); } });
   $('cloudGo').addEventListener('click', () => (now?.here ? api.showVault() : now?.found.length ? ask() : window.open(DRIVE)));
 
   /* ---------- moving it there ---------- */
   let onProgress = null; api.onCloudProgress?.((done, total) => onProgress?.(done, total));
   function ask() {
     const box = document.createElement('div'); box.className = 'cloud-ask'; box.innerHTML = '<div class="glass" role="dialog" aria-modal="true"><h2></h2><p></p><div class="cloud-pick"></div><div class="cloud-bar"><i></i></div><div class="cloud-act"></div></div>';
-    const q = (s) => box.querySelector(s), google = now.found.some((f) => f.kind === 'google');
+    const q = (s) => box.querySelector(s);
     let to = now.found[0], state = 'ask', back = document.activeElement;
     const show = (title, text, buttons) => {
       q('h2').textContent = title; q('p').textContent = text; box.dataset.state = state;
       q('.cloud-act').replaceChildren(...buttons.map(([label, run, main]) => { const b = document.createElement('button'); b.className = 'set-btn' + (main ? ' main' : ''); b.textContent = label; b.onclick = run; return b; }));
       q('.cloud-act').lastElementChild?.focus({ preventScroll: true });
     };
-    const close = () => { onProgress = null; removeEventListener('keydown', keys, true); box.classList.remove('show'); setTimeout(() => box.remove(), 200); back?.focus?.(); };
+    const close = () => { onProgress = asking = null; removeEventListener('keydown', keys, true); box.classList.remove('show'); setTimeout(() => box.remove(), 200); back?.focus?.(); };
     // only this dialog gets the keys: nothing may be written into the vault while it's being copied
     function keys(e) {
       e.stopImmediatePropagation();
@@ -187,7 +197,8 @@ export function createCloud(api, app) {
       if (e.key !== 'Enter' && e.key !== ' ') e.preventDefault();
     }
     function first() {
-      state = 'ask';
+      state = 'ask'; asking = first; to = now.found.find((f) => f.id === to.id) || now.found[0]; if (!to || now.here) return close();
+      const google = now.found.some((f) => f.kind === 'google');
       const rows = now.found.map((f) => { const b = document.createElement('button'); b.textContent = f.label; b.setAttribute('aria-pressed', f === to); b.onclick = () => { to = f; first(); q('[aria-pressed="true"]')?.focus(); }; return b; });
       if (!google) { const b = document.createElement('button'); b.innerHTML = 'Google Drive<span>Get the free app</span>'; b.onclick = () => window.open(DRIVE); rows.unshift(b); }
       q('.cloud-pick').replaceChildren(...(rows.length > 1 ? rows : []));
@@ -195,19 +206,19 @@ export function createCloud(api, app) {
         [['Cancel', close], ['Move', () => go('copy'), true]]);
     }
     async function go(how) {
-      const opening = how === 'open'; state = 'copy'; q('.cloud-pick').replaceChildren();
+      const opening = how === 'open'; state = 'copy'; asking = null; q('.cloud-pick').replaceChildren();
       show(opening ? 'Opening your vault' : 'Copying your vault', opening ? '' : 'Starting…', opening ? [] : [['Cancel', () => { api.stopCloud(); q('.cloud-act').replaceChildren(); }]]);
       const bar = q('.cloud-bar i'); bar.style.transform = '';
       onProgress = (done, total) => { bar.style.transform = `scaleX(${done / total})`; q('p').textContent = done * 2 <= total ? `Copying ${done} of ${total / 2}` : 'Making sure everything arrived'; };
       let r;
       try { await (opening ? app.leave() : app.leaveAll()); r = await api.moveToCloud(to.id, how); } catch { r = { error: 'failed' }; }
-      if (r.ok) { await app.leave(); $('settings').classList.add('hidden'); back = null; close(); await app.start(); return say(opening ? `This is your vault in ${to.label}.` : `Your vault is in ${to.label} now. The old folder is still where it was.`); }
+      if (r.ok) { if (!opening) await app.leave(); $('settings').classList.add('hidden'); back = null; close(); await app.start(); return say(opening ? `This is your vault in ${to.label}.` : `Your vault is in ${to.label} now. The old folder is still where it was.`); }
       state = 'ask';
       if (r.error === 'stopped') return close();
       if (r.exists) return show(`There’s already a vault “${now.name}”`, `It’s in your ${to.label}, maybe from another computer. You can open that one, or put yours beside it as “${r.free}”. Nothing was changed.`,
         [['Cancel', close], [`Copy as “${r.free}”`, () => go('beside')], ['Open that one', () => go('open'), true]]);
-      const mb = (n) => (n < 1e9 ? Math.max(1, Math.round(n / 1e6)) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
-      const why = { space: () => `There isn’t enough space in ${to.label}: your vault needs ${mb(r.need)}, and ${mb(r.room)} are free.`, unreadable: () => `“${r.file}” can’t be read right now.`,
+      const mb = (n, round) => (n < 1e9 ? round(n / 1e6) + ' MB' : (round(n / 1e8) / 10).toFixed(1) + ' GB');
+      const why = { space: () => `There isn’t enough space in ${to.label}: your vault needs ${mb(r.need, Math.ceil)}, and ${mb(r.room, Math.floor)} are free.`, unreadable: () => `“${r.file}” can’t be read right now.`,
         unsaved: () => 'A note still waits to be saved. Try again in a moment.', inside: () => `Your ${to.label} folder is inside this vault, so the vault can’t go in there.`, there: () => 'It already is in a synced folder.' }[r.error];
       show('Your vault didn’t move', (why?.() || 'Something didn’t work.') + ' Nothing was changed, your notes are where they were.', [['OK', close, true]]);
     }
