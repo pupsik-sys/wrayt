@@ -1,0 +1,40 @@
+@font-face{font-family:Inter;src:url(inter-400.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url(inter-500.woff2) format("woff2");font-weight:500;font-display:swap}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#000;color:#fff;font-family:Inter,-apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+/* exactly the part of the screen the keyboard leaves free (page.js keeps --h and --y) */
+#page{position:fixed;left:0;right:0;top:0;height:var(--h,100dvh);transform:translateY(var(--y,0));display:flex;flex-direction:column;
+  padding:max(18px,env(safe-area-inset-top)) max(22px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom),var(--badge,74px)) max(22px,env(safe-area-inset-left))}
+#page.typing{padding-bottom:max(14px,var(--badge,0px))}
+#page.typing #hint{display:none}
+@media (max-height:480px){#hint{display:none}}
+#note{min-height:20px;font-size:13px;line-height:20px;color:rgba(255,255,255,.45);text-align:center;transition:opacity .3s}
+#sheet{position:relative;flex:1;min-height:0;margin:10px 0 14px}
+#text,#ghost{position:absolute;inset:0;width:100%;height:100%;font:400 20px/1.55 Inter,-apple-system,system-ui,sans-serif;letter-spacing:-.1px;white-space:pre-wrap;overflow-wrap:break-word}
+#text{border:0;border-radius:0;outline:0;resize:none;background:none;color:#fff;caret-color:#fff;overflow-y:auto;scrollbar-width:none;-webkit-appearance:none;appearance:none}
+#text::placeholder{color:rgba(255,255,255,.26)}
+#ghost{overflow:hidden;pointer-events:none;opacity:0}
+#ghost.go{animation:gone .42s ease-out}
+@keyframes gone{from{opacity:1}to{opacity:0}}
+#hint{margin:0 0 12px;font-size:13px;line-height:1.5;color:rgba(255,255,255,.5);text-align:center}
+#hint button{border:0;background:none;color:#fff;font:500 13px Inter,-apple-system,sans-serif;padding:8px 10px}
+#go{flex:none;align-self:center;position:relative;width:100%;max-width:340px;height:54px;border-radius:27px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.07);color:#fff;
+  font:500 16px Inter,-apple-system,sans-serif;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .3s ease-out,color .3s ease-out,transform .12s ease-out}
+#go:active{transform:scale(.98)}
+#go span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transition:opacity .18s ease-out}
+#go span+span{opacity:0}
+/* it says it: white, "Captured", and back */
+#go.done{background:#fff;color:#000;transition-duration:.06s,.06s,.12s}
+#go.done span{opacity:0}
+#go.done span+span{opacity:1}
+.out{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#lonely{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:14px;max-width:420px;margin:0 auto;padding:28px}
+#lonely h1{font-weight:500;font-size:28px;letter-spacing:-.6px}
+#lonely p{font-size:16px;line-height:1.6;color:rgba(255,255,255,.62)}
+#lonely label{margin-top:14px;font-size:13px;color:rgba(255,255,255,.45)}
+#lonely input{height:50px;padding:0 16px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#fff;font:400 16px Inter,-apple-system,sans-serif;outline:0;-webkit-appearance:none;appearance:none}
+#lonely input:focus{border-color:rgba(255,255,255,.5)}
+:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:3px}
+#text:focus-visible{outline:0}
+@media (prefers-reduced-motion:reduce){#ghost.go{animation-duration:.01s}#go,#go span{transition-duration:0s}}

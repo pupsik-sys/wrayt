@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session, clipboard, nativeImage, ClipboardItem } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session, clipboard, nativeImage, ClipboardItem, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { createFiles, there, sameDir } = require('./files');
 const cloud = require('./cloud');
+const { createCatch } = require('./catch');
 process.env.UV_THREADPOOL_SIZE ||= '16'; // a drive that hangs keeps a few of these busy: the rest must still be able to save
 
 // every IPC call must come from our own page (main frame, loaded from the app's files)
@@ -363,6 +364,34 @@ ipcMain.handle('clip:copyPng', async (_, png) => {
   return true;
 });
 
+/* ---------- Catch: thoughts from the phone (catch.js). Only on a PC that was set up for it ---------- */
+const CATCH_URL = process.env.SIMPL_CATCH && (!app.isPackaged || /^http:\/\/localhost:\d+$/.test(process.env.SIMPL_CATCH)) ? process.env.SIMPL_CATCH : 'https://wrayt.netlify.app';
+const thoughtPath = (id) => inVault(path.join('catch', noteName(id) + '.md'));
+const safe = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
+const addThought = async (id, text) => { if (!vault || files.lost) throw new Error('No vault'); await subdir('catch'); return files.add(thoughtPath(id), text); };
+const thoughts = createCatch({
+  file: path.join(app.getPath('userData'), 'catch.json'), url: CATCH_URL, fetch: (u, o) => net.fetch(u, o), save: addThought,
+  lock: (s) => (safe() ? 'os:' + safeStorage.encryptString(s).toString('base64') : 'no:' + s),
+  unlock: (s) => (s.startsWith('os:') ? safeStorage.decryptString(Buffer.from(s.slice(3), 'base64')) : s.slice(3)),
+});
+async function lookForThoughts() {
+  if (!vault || files.lost) return { got: [] };
+  const r = await thoughts.look().catch(() => ({ got: [], error: 'away' }));
+  if (r.got.length) BrowserWindow.getAllWindows()[0]?.webContents.send('catch:got', r.got);
+  return r;
+}
+ipcMain.handle('catch:state', () => thoughts.state());
+ipcMain.handle('catch:pair', (_, fresh) => thoughts.pair(fresh === true));
+ipcMain.handle('catch:look', () => lookForThoughts());
+ipcMain.handle('catch:list', async () => (await files.list(path.join(vault, 'catch'), '.md').catch((e) => { if (e.code === 'ENOENT') return []; throw e; })).map(({ name, text, unread }) => ({ id: name, text, unread })));
+ipcMain.handle('catch:write', (_, id, text, base) => {
+  if (typeof text !== 'string' || text.length > MAX_NOTE) throw new Error('Too large');
+  return files.saveText(thoughtPath(id), text, baseOf(base, MAX_NOTE));
+});
+ipcMain.handle('catch:add', (_, id, text) => { if (typeof text !== 'string' || text.length > MAX_NOTE) throw new Error('Too large'); return addThought(id, text); });
+ipcMain.handle('catch:trash', (_, id) => files.trash(thoughtPath(id)));
+ipcMain.handle('catch:copy', (_, link) => { if (typeof link === 'string' && link.startsWith(CATCH_URL + '/catch/#')) clipboard.writeText(link); });
+
 // base: the settings as the page last got or sent them (preload.js adds it), so what another computer changed isn't undone
 const isSettings = (s) => !!s && typeof s === 'object' && !Array.isArray(s);
 ipcMain.handle('settings:get', () => files.getSettings(settingsFile()));
@@ -396,7 +425,8 @@ function createWindow() {
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
   // what other computers changed: files.js watches the folder, but not every synced drive says when something changes.
   // So look when you come back to the window, and now and then while you're in it
-  win.on('focus', () => files.check());
+  win.on('focus', () => { files.check(); if (Date.now() - thoughts.last > 30000) lookForThoughts(); });
+  setInterval(() => { if (!win.isDestroyed()) lookForThoughts(); }, 5 * 60000);
   setInterval(() => { if (vaultCloud && !win.isDestroyed() && win.isFocused()) files.check(); }, 20000);
   // F11 = real fullscreen (covers the taskbar); remembered for next start
   readJSON(configFile(), {}).then((c) => { if (c.fullscreen) win.setFullScreen(true); });

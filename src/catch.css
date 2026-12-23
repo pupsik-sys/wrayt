@@ -1,0 +1,55 @@
+/* Catch: thoughts from the phone, floating in the Universe's sky (catch.js) */
+#catch{position:fixed;inset:0;z-index:15;background:#000;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;cursor:grab;user-select:none;touch-action:none;transition:opacity .45s ease-out,visibility 0s .45s}
+#catch.on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .45s ease-out,visibility 0s}
+#catch.panning{cursor:grabbing}
+.ct-sky{position:absolute;inset:0;width:100%;height:100%}
+.ct-map{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+.ct-t{position:absolute;left:0;top:0;width:max-content;max-width:280px}
+.ct-float{animation:ct-float var(--long,11s) ease-in-out var(--at,0s) infinite alternate}
+#catch:not(.on) .ct-float,.ct-t:hover .ct-float,.ct-t.on .ct-float,.ct-t.held .ct-float{animation-play-state:paused}
+@keyframes ct-float{from{transform:translateY(-3px)}to{transform:translateY(3px)}}
+.ct-win{position:relative;padding:12px 15px 13px;border-radius:14px;background:rgba(9,9,11,.8);box-shadow:inset 0 0 0 1px rgba(255,255,255,.13),0 10px 30px rgba(0,0,0,.45);cursor:pointer;transition:box-shadow .18s ease-out,background .18s ease-out}
+.ct-text{min-width:24px;max-height:300px;overflow:hidden;font:400 14px/1.55 Inter;color:rgba(255,255,255,.86);white-space:pre-wrap;overflow-wrap:anywhere;outline:none;transition:color .18s}
+.long:not(.on) .ct-text{mask-image:linear-gradient(#000 78%,transparent)}
+.ct-t:hover .ct-win{box-shadow:inset 0 0 0 1px rgba(255,255,255,.3),0 10px 30px rgba(0,0,0,.45)}
+.ct-t:hover .ct-text,.ct-t.on .ct-text{color:#fff}
+.ct-t.held .ct-win{cursor:grabbing;box-shadow:inset 0 0 0 1px rgba(255,255,255,.4),0 22px 50px rgba(0,0,0,.7)}
+.ct-t.on .ct-win{background:#0a0a0b;cursor:text;box-shadow:inset 0 0 0 1px rgba(255,255,255,.42),0 18px 50px rgba(0,0,0,.7)}
+.ct-t.on .ct-text{max-height:none;user-select:text;cursor:text}
+/* new: a soft light around it, until you've been there */
+.ct-win::before{content:'';position:absolute;inset:0;border-radius:14px;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.5),0 0 34px 2px rgba(214,226,255,.34);opacity:0;transition:opacity .8s ease-out}
+.fresh .ct-win::before{opacity:1;animation:ct-glow 3.2s ease-in-out infinite alternate}
+@keyframes ct-glow{from{opacity:.95}to{opacity:.45}}
+.fresh .ct-win{animation:ct-come .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes ct-come{from{opacity:0;transform:scale(.94)}}
+.ct-t.away{pointer-events:none;opacity:0;transition:opacity .22s ease-out}
+/* what you can do with it: under the one you're in */
+.ct-acts{position:absolute;left:0;top:100%;display:flex;align-items:center;gap:2px;width:max-content;padding:8px 0 0;visibility:hidden;opacity:0;transition:opacity .15s ease-out;cursor:default}
+.ct-t.on .ct-acts{visibility:visible;opacity:1}
+.ct-acts button{height:30px;padding:0 10px;border:0;border-radius:9px;background:rgba(9,9,11,.8);color:rgba(255,255,255,.62);font:500 12.5px Inter;cursor:pointer;transition:color .15s,background .15s}
+.ct-acts button:hover{color:#fff;background:#1c1c1e}
+.ct-acts time{padding:0 10px 0 15px;font:400 12px Inter;color:rgba(255,255,255,.4)}
+.ct-acts time:empty{display:none}
+.ct-none{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:40px;text-align:center;cursor:default}
+.ct-none.on{display:flex}
+.ct-none p{max-width:360px;font-size:15px;line-height:1.6;color:rgba(255,255,255,.62)}
+.ct-phone{display:none}
+#catch.mine .ct-phone{display:block}
+/* the sidebar's row */
+#openCatch{margin-top:8px;border-radius:0 0 9px 9px;border-top:1px solid rgba(255,255,255,.07);padding-top:12px}
+#openCatch em{display:inline-flex;align-items:center;gap:7px}
+#openCatch.new{color:#fff}
+#openCatch.new em{color:rgba(255,255,255,.75)}
+#openCatch.new em::before{content:'';width:5px;height:5px;border-radius:50%;background:#fff;box-shadow:0 0 8px rgba(255,255,255,.7)}
+/* connecting a phone */
+.pair{width:min(560px,92vw)}
+.pair-body{display:flex;align-items:center;gap:24px;padding:14px 6px 6px}
+.pair-qr{flex:none;width:228px;height:228px;border-radius:14px;overflow:hidden;background:rgba(255,255,255,.05)}
+.pair-qr svg{display:block;width:100%;height:100%}
+.pair ol{padding-left:18px;font-size:13.5px;line-height:1.55;color:rgba(255,255,255,.75)}
+.pair li+li{margin-top:12px}
+.pair-say{min-height:40px;padding:14px 6px 0;font-size:12.5px;line-height:1.5;color:rgba(255,255,255,.5)}
+.pair-foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 6px 4px}
+@media (max-width:620px){.pair-body{flex-direction:column}}
+@media (prefers-reduced-motion:reduce){.ct-float,.fresh .ct-win,.fresh .ct-win::before{animation:none}#catch,#catch.on{transition-duration:0s}}
+@media print{#catch,#pair{display:none!important}}

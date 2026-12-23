@@ -11,6 +11,7 @@
     "start": "vite build && electron .",
     "dist": "vite build && electron-builder --win --publish never",
     "release": "node scripts/release.js",
+    "site": "node scripts/site.js",
     "dist:linux": "vite build && electron-builder --linux --publish never"
   },
   "dependencies": {
@@ -32,6 +33,7 @@
     "@tiptap/starter-kit": "^2.10.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "qrcode-generator": "^2.0.4",
     "tiptap-markdown": "^0.8.10",
     "vite": "^6.0.0"
   },

@@ -14,6 +14,7 @@ export function mockApi() {
   let settings = {};
   const drawings = new Map(), sketches = new Map(), canvases = new Map();
   let fonts = [];
+  const caught = new Map(location.hash === '#catch' ? ['why do we save the best for last?', 'Film idea: start with the ending, then let the audience wonder how it got there', 'call grandma', 'book: Momo', 'A title that is a question\n\n- short\n- honest\n- a little strange'].map((t, i) => [`2026-12-2${i}-14053${i}-0123456789abcde${i}`, t]) : []);
   const images = new Map();
   let inCloud = null, onProgress = () => {}, stop = false; // Google Drive, played: Settings → General → Move my vault there
   return {
@@ -49,6 +50,16 @@ export function mockApi() {
     createCanvas: async (n) => { n = fileName(n).trim() || 'Canvas'; let name = n, i = 2; while (canvases.has(name)) name = `${n} ${i++}`; canvases.set(name, ''); return name; },
     renameCanvas: async (a, b) => { b = fileName(b).trim(); if (canvases.has(b)) return a; canvases.set(b, canvases.get(a)); canvases.delete(a); return b; },
     trashCanvas: async (n) => void canvases.delete(n),
+    // Catch, played: add #catch to the address
+    catchState: async () => (location.hash === '#catch' ? { paired: true } : null),
+    catchPair: async () => ({ link: 'https://wrayt.netlify.app/catch/#B' + 'x'.repeat(86) + '.' + 'y'.repeat(32) }),
+    catchLook: async () => ({ got: [] }),
+    catchList: async () => [...caught].map(([id, text]) => ({ id, text })),
+    catchWrite: async (id, text) => { caught.set(id, text); return {}; },
+    catchAdd: async (id, text) => void caught.set(id, text),
+    catchTrash: async (id) => { caught.delete(id); return {}; },
+    catchCopy: async () => {},
+    onCatch: (fn) => { window.catchOne = (text) => { const id = `2026-12-23-14${String(caught.size).padStart(4, '0')}-${Math.random().toString(16).slice(2, 10)}00000000`; caught.set(id, text); fn([id]); }; },
     fontCatalog: async () => (await (await fetch('https://api.fontsource.org/v1/fonts')).json())
       .filter((f) => f.category !== 'icons' && f.subsets.includes('latin')).map((f) => ({ id: f.id, family: f.family, category: f.category })),
     installedFonts: async () => fonts,

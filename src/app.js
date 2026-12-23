@@ -19,10 +19,12 @@ import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
 import { createCosmos } from './cosmos.js';
 import { createCanvas } from './canvas.js';
-import { plainText, renameNote as renameOnCanvas } from './canvas-model.js';
+import { plainText, renameNote as renameOnCanvas, parse as parseCanvas, serialize as canvasText } from './canvas-model.js';
 import { createBoards } from './boards.js';
 import * as Groups from './groups.js';
 import { createCloud } from './cloud.js';
+import { createCatch } from './catch.js';
+import { onCanvas } from './thoughts.js';
 
 const api = window.simpl || mockApi(); // mock only when previewed outside the desktop app
 const $ = (id) => document.getElementById(id);
@@ -42,8 +44,14 @@ addEventListener('keydown', (e) => {
   e.preventDefault(); e.stopImmediatePropagation();
   if (!e.repeat && $('settings').classList.contains('hidden') && $('welcome').classList.contains('hidden')) { finder.hide(false); boards.toggle(); }
 }, true);
-// the page with all canvases, then an open canvas, get the first look at every key (V, T, Delete, Ctrl+Z…)
-addEventListener('keydown', (e) => { if (boards?.key(e) || canvas?.key(e)) e.stopImmediatePropagation(); });
+// Ctrl+T: the thoughts from your phone, the same way (only where Catch is set up)
+addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 't' || !thoughts?.here) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.repeat && $('settings').classList.contains('hidden') && $('welcome').classList.contains('hidden')) { finder.hide(false); thoughts.toggle(); }
+}, true);
+// Catch, the page with all canvases, then an open canvas, get the first look at every key (V, T, Delete, Ctrl+Z…)
+addEventListener('keydown', (e) => { if (thoughts?.key(e) || boards?.key(e) || canvas?.key(e)) e.stopImmediatePropagation(); });
 
 /* ---------- editor ---------- */
 // drawings (Ctrl+D): each one is a picture inside the text
@@ -71,7 +79,7 @@ const ed = () => typing;
 
 // which text everything open is based on, and what other computers change in the vault meanwhile
 const cloud = createCloud(api, {
-  editor, flash: (m) => flash(m), notes: () => notes, canvases: () => canvases, current: () => current, canvas: () => canvas,
+  editor, flash: (m) => flash(m), notes: () => notes, canvases: () => canvases, current: () => current, canvas: () => canvas, thoughts: () => thoughts.load(), openThoughts: () => thoughts.open(),
   busy: () => !!saveTimer || naming || exporting || !!drag?.started || sketcher.active || editor.view.composing || canvas.pending,
   refresh: () => refresh(), leaveAll: () => leaveAll(), leave: () => leaveVault(), start: () => start(), menu: (x, y) => vaultMenu(x, y),
   load: (fn) => { loading = true; try { fn(); } finally { loading = false; } },
@@ -259,6 +267,12 @@ function renderList() {
   $('canvases').innerHTML = Groups.lately(settings.recentCanvases, canvases).map((c) => `<div class="item${canvas?.name === c.name ? ' active' : ''}" data-canvas="${esc(c.name)}"><i class="grid"></i><span class="nm">${esc(c.name)}</span></div>`).join('');
   $('allCanvases').classList.toggle('hidden', !canvases.length); $('canvasCount').textContent = canvases.length;
   boards?.refresh();
+  catchRow();
+}
+// Catch in the sidebar, with how many thoughts you haven't seen yet
+function catchRow() {
+  const n = thoughts?.fresh || 0, row = $('openCatch'); row.classList.toggle('hidden', !thoughts?.here); row.classList.toggle('new', n > 0);
+  $('catchCount').textContent = n ? `${n} new` : thoughts?.count || '';
 }
 
 // every note in the order you see it (collapsed ones included)
@@ -436,7 +450,7 @@ async function openNote(name) {
   $('title').value = current;
   settings.last = current; delete settings.lastCanvas; api.setSettings(settings);
   renderList();
-  closeUniverse(); boards.close();
+  closeUniverse(); boards.close(); thoughts.close();
   restoreSpot(n);
 }
 
@@ -687,8 +701,8 @@ $('notes').addEventListener('contextmenu', (e) => {
 $('newNote').addEventListener('click', newNote);
 
 // the vault name in the sidebar: switch between vaults you've opened, or open another folder
-async function leaveAll() { sketcher.finish(); await renaming; if (canvasOn()) await canvas.flush(); if (saveTimer) await save(); if (spotT) spotNow(); }
-async function leaveVault() { await leaveAll(); if (canvasOn()) await leaveCanvas(); }
+async function leaveAll() { sketcher.finish(); thoughts.flush(); await renaming; if (canvasOn()) await canvas.flush(); if (saveTimer) await save(); if (spotT) spotNow(); }
+async function leaveVault() { thoughts.close(); await leaveAll(); if (canvasOn()) await leaveCanvas(); }
 // (nothing picked, but the canvas that was open is closed by now: then the vault starts again as it was)
 async function pickVault() { await leaveVault(); if ((await api.pickVault().catch(() => null)) || !current) start(); }
 async function vaultMenu(x, y) {
@@ -727,7 +741,7 @@ const uni = createUniverse($('sky'), {
   elastic: () => prefs.elastic !== false,
 });
 async function openUniverse() {
-  boards.close();
+  boards.close(); thoughts.close();
   await leaveAll();
   await Promise.all(making.values()); await refresh(); // always draw what's really on disk
   side.classList.remove('open'); popups.hide();
@@ -770,7 +784,7 @@ const canvas = createCanvas({
   },
   pickNote: (then) => finder.show({ hint: 'Which note?', then: async (n) => { const name = n.isNew ? await makeNote(n.name) : n.name; await bringOld(name); if (canvasOn()) then(name); } }),
   setTyping: (e, target) => { typing = e || editor; fontTarget = target || null; },
-  busy: () => boards.isOpen() || $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
+  busy: () => boards.isOpen() || thoughts.isOpen() || $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
   spell: () => String(!!prefs.spellcheck),
   onSave: async (name, text) => {
     const saved = await cloud.saveCanvas(name, text); if (saved === null) return false; // nothing changed
@@ -784,7 +798,7 @@ const canvasOn = () => canvas.isOpen;
 async function makeNote(name) { const made = await api.create(name); await refresh(); return made; }
 async function openCanvas(name, how) { // → true once it's open
   closeUniverse();
-  if (canvas.name === name) { boards.close(); return true; }
+  if (canvas.name === name) { boards.close(); thoughts.close(); return true; }
   const mine = ++turn;
   await leaveAll(); await canvasNaming;
   let text; // the note windows show what's really on disk
@@ -795,7 +809,7 @@ async function openCanvas(name, how) { // → true once it's open
   current = null; popups.hide(); editor.view.dom.blur();
   document.body.classList.add('canvas-on');
   settings.lastCanvas = name; settings.recentCanvases = Groups.used(settings.recentCanvases, name); api.setSettings(settings);
-  boards.close(); renderList();
+  boards.close(); thoughts.close(); renderList();
   return true;
 }
 // everything that goes by a canvas's name follows when it gets another one
@@ -863,7 +877,7 @@ const boards = createBoards({
   menuOpen: () => !$('ctx').classList.contains('hidden'), busy: () => !$('settings').classList.contains('hidden') || finder.isOpen(),
   onOpen: async () => { // it shows at once; what you were writing is saved, and what's on disk read again, behind it
     const c = canvas.pending && canvases.find((x) => x.name === canvas.name); if (c) c.mtime = Date.now();
-    side.classList.remove('open'); popups.hide(); hideMenu();
+    side.classList.remove('open'); popups.hide(); hideMenu(); thoughts.close();
     await leaveAll(); await canvasNaming; await refresh();
   },
   onClose: (back) => { // back: where the cursor was, when you return to what was open before
@@ -872,22 +886,45 @@ const boards = createBoards({
   },
 });
 
+/* ---------- Ctrl+T: Catch, the thoughts from your phone ---------- */
+const thoughts = createCatch({
+  root: $('catch'), api,
+  app: {
+    showMenu, hideMenu, menuOpen: () => !$('ctx').classList.contains('hidden'), say: (m, ms) => cloud.say(m, ms), toast, settings: () => settings, saveSettings: () => api.setSettings(settings), changed: catchRow, spell: () => !!prefs.spellcheck,
+    busy: () => boards.isOpen() || $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen(),
+    makeNote: async (name, md) => { const made = await api.create(name); if (md) await api.write(made, md, ''); await refresh(); return made; },
+    openNote, openCanvas, canvases: () => Groups.lately(settings.recentCanvases, canvases, 8).map((c) => c.name),
+    putOnCanvas: async (name, text) => { // → the canvas it's on now (null: a new one)
+      if (name && canvas.name === name) { canvas.addText(text); await canvas.flush(); return name; }
+      const isNew = !name; if (isNew) name = await api.createCanvas('Canvas');
+      const was = await api.readCanvas(name), cam = settings.canvasCams?.[name];
+      await api.writeCanvas(name, canvasText(onCanvas(parseCanvas(was), text, cam && [cam.cx, cam.cy]).doc), was);
+      settings.recentCanvases = Groups.used(settings.recentCanvases, name); if (isNew && settings.canvasGroups) settings.canvasGroups = Groups.put(Groups.read(settings.canvasGroups), name, null);
+      api.setSettings(settings); await refresh(); return name;
+    },
+    onOpen: () => { side.classList.remove('open'); popups.hide(); hideMenu(); closeUniverse(); boards.close(); leaveAll(); },
+    onClose: (was) => { if (canvasOn()) return; if (!current) openLast(); else if (editor.view.dom.contains(was)) editor.view.focus(); },
+  },
+});
+$('openCatch').addEventListener('click', () => thoughts.open());
+$('catchGo').addEventListener('click', () => { $('settings').classList.add('hidden'); thoughts.pair(); });
+
 /* ---------- reading with the keyboard: Esc leaves the text, ↑ ↓ glide, Enter goes back in ---------- */
 const keyScroll = createKeyScroll({
   scroll: $('scroll'), editor,
   busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen()
-    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden') || canvasOn() || boards.isOpen(),
+    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden') || canvasOn() || boards.isOpen() || thoughts.isOpen(),
 });
 
 /* ---------- global keys ---------- */
 addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); side.classList.remove('open'); hidePop(); finder.show(); }
-  if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on') && $('settings').classList.contains('hidden') && (!canvasOn() || canvas.isTyping())) drawAtCursor(ed()); }
+  if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on') && !thoughts.isOpen() && $('settings').classList.contains('hidden') && (!canvasOn() || canvas.isTyping())) drawAtCursor(ed()); }
   if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') && !boards.isOpen() ? closeUniverse() : openUniverse(); }
   if (e.key === 'Escape' && $('uni').classList.contains('on')) closeUniverse();
 });
-addEventListener('beforeunload', () => { sketcher.finish(); if (canvasOn()) canvas.flush(); if (saveTimer) save(); if (spotT) spotNow(); });
+addEventListener('beforeunload', () => { sketcher.finish(); thoughts.close(); if (canvasOn()) canvas.flush(); if (saveTimer) save(); if (spotT) spotNow(); });
 
 /* ---------- start ---------- */
 async function start() {
@@ -895,9 +932,10 @@ async function start() {
   if (!v) { if (!(await cloud.wait())) $('welcome').classList.remove('hidden'); return; } // (its folder isn't there yet: wait for it)
   $('welcome').classList.add('hidden');
   $('vaultName').textContent = v.split(/[\\/]/).pop();
-  current = null;
+  current = null; thoughts.reset();
   try { settings = await api.getSettings(); await cloud.restore(); await fonts.load(); await refresh(); } catch { return cloud.wait(true); }
   if (!notes.length && settings.last && await cloud.stillEmpty(v)) return cloud.wait(true);
+  thoughts.load(); setTimeout(() => api.catchLook?.().catch(() => {}), 3000);
   await cloud.arrived(v);
   if (!notes.length) {
     await api.create('Welcome');
@@ -967,6 +1005,7 @@ async function openSettings(tab) {
   showTab(typeof tab === 'string' ? tab : document.querySelector('.set-tabs button.on')?.dataset.tab || 'general');
   $('setVault').textContent = (await api.currentVault()) || '';
   cloud.showRow();
+  $('catchRow').classList.toggle('hidden', !thoughts.mine); $('catchGo').textContent = thoughts.mine?.paired ? 'Show the code' : 'Connect phone';
   $('setVersion').textContent = api.version ? 'wrayt ' + (await api.version()) : 'wrayt (preview)';
 }
 $('openSettings').addEventListener('click', () => openSettings());
@@ -1003,7 +1042,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === '0') { e.preventDefault(); setZoom(1); }
 });
 addEventListener('wheel', (e) => {
-  if (!e.ctrlKey || $('uni').classList.contains('on')) return;
+  if (!e.ctrlKey || $('uni').classList.contains('on') || thoughts.isOpen()) return;
   e.preventDefault();
   setZoom((prefs.zoom || 1) + (e.deltaY < 0 ? ZSTEP : -ZSTEP));
 }, { passive: false });
@@ -1028,8 +1067,9 @@ fitTitle();
 /* ---------- export as PDF ---------- */
 let exporting = false;
 function toast(text, button, onClick) {
+  document.querySelectorAll('.update-toast.passing').forEach((x) => x.remove()); // (only the newest one)
   const t = document.createElement('div');
-  t.className = 'update-toast glass';
+  t.className = 'update-toast glass passing';
   t.innerHTML = `<span>${esc(text)}</span><button>${esc(button)}</button>`;
   t.querySelector('button').onclick = () => { onClick(); t.remove(); };
   document.body.append(t);

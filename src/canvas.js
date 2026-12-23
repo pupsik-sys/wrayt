@@ -5,6 +5,7 @@ import { buildEditor, loadText, markdownOf } from './editor.js';
 import { localizeImages } from './image.js';
 import { NS, SIZES, pathD } from './ink.js';
 import * as M from './canvas-model.js';
+import { onCanvas } from './thoughts.js';
 
 const ZMIN = 0.08, ZMAX = 4, GRID = 26, SMALLEST = 0.2, BIGGEST = 40; // (text sizes a corner can reach)
 const SHADES = [1, 0.62, 0.36], TEXT_SIZES = [['S', 0.8], ['M', 1], ['L', 1.6], ['XL', 2.6]];
@@ -627,6 +628,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     doc = M.add(doc, { items: [{ id, kind: 'note', note: n, x: x - w / 2, y, w, h: 120, fit: true }] }); sel = new Set([id]); paint(); wake(views.get(id)); paint(); // (now it's as high as the note)
     doc = M.patch(doc, id, { y: y - item(id).h / 2 }); commit(before); setTool('select');
   }
+  // a thought from Catch, beside what you were looking at
+  function addText(text) { const { doc: next, id } = onCanvas(doc, text, mid()); drop(); edit(next, [id]); paint(); }
   async function addImages(files, x, y) {
     if (x === undefined) [x, y] = mid(); const n = name, made = [];
     for (const f of [...files].filter((f) => f.type.startsWith('image/'))) made.push(await imageItem(await api.saveImage(new Uint8Array(await f.arrayBuffer()), f.type), x + made.length * 28, y + made.length * 28));
@@ -746,7 +749,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   }
 
   return {
-    get isOpen() { return !!name; }, get name() { return name; }, open, close, flush, key, noteChanged, notesChanged, print, fit, stopTyping,
+    get isOpen() { return !!name; }, get name() { return name; }, open, close, flush, key, addText, noteChanged, notesChanged, print, fit, stopTyping,
     isTyping: () => !!typing, holds: (el) => !!typing?.v.el.contains(el), dropNote(n, x, y) { if (x === undefined) return addNote(n); const [a, b] = at(x, y); addNote(n, a, b); },
     get pending() { return !!saveT; },
     renamed(n) { if (!name) return; name = title.value = n; rememberCam(); }, // (from the page with all canvases)

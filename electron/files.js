@@ -54,6 +54,7 @@ function merge3(base, mine, theirs, deep = true) {
 
 const nameOf = (file) => path.basename(file, path.extname(file));
 const isPage = (file) => /\.(md|canvas)$/i.test(file); // a note or a canvas
+const isThought = (file) => path.basename(path.dirname(file)) === 'catch'; // (see catch.js)
 const sigOf = (st) => st.mtimeMs + ':' + st.size;
 const LOCKED = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
@@ -141,7 +142,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
     }
     await put(file, text, disk ?? '');
     if (!other) return {};
-    tell({ type: 'other', name: nameOf(file), as: other, canvas: /\.canvas$/i.test(file) });
+    tell({ type: 'other', name: nameOf(file), as: other, canvas: /\.canvas$/i.test(file), ...(isThought(file) ? { thought: true } : {}) });
     return { other };
   }
 
@@ -265,7 +266,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
       try { await soon(load(file, await fs.stat(file)), 15000, slowErr); unread.delete(file); got.push(nameOf(file)); }
       catch (e) { if (e.code === 'ENOENT') unread.delete(file); }
     });
-    if (got.length) tell({ type: 'outside', notes: got });
+    if (got.length) tell({ type: 'outside', notes: got, thoughts: true });
     if (unread.size) unreadLater([...unread][0]);
   }
 
@@ -302,19 +303,21 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
     }
     if (out.settings || out.notes.length || out.gone.length || out.canvases.length) tell({ type: 'outside', ...out });
   }
-  let watcher = null, watchT = null, named = new Set(), pictures = false;
+  let watcher = null, watchT = null, named = new Set(), pictures = false, thoughts = false;
   function watch() {
     unwatch();
     try {
       watcher = fss.watch(vault, { recursive: true }, (_, rel) => {
         if (rel && /\.tmp$|^\.trash|^\.simpl[\\/]fonts|^\.tmp\./i.test(rel)) return;
         if (rel && /^attachments[\\/]/i.test(rel)) pictures = true;
+        else if (rel && /^catch([\\/]|$)/i.test(rel)) thoughts = true;
         else if (rel && /^([^\\/]+\.md|canvases[\\/][^\\/]+\.canvas|\.simpl[\\/]settings\.json)$/i.test(rel)) named?.add(path.join(vault, rel));
         else if (rel && !/^canvases$/i.test(rel)) return;
         else named = null; // something changed, but Windows doesn't say what: look at everything
         clearTimeout(watchT); watchT = setTimeout(() => {
           const only = named; named = new Set();
           if (pictures) { pictures = false; tell({ type: 'outside', pictures: true }); }
+          if (thoughts) { thoughts = false; tell({ type: 'outside', thoughts: true }); }
           if (!only || only.size) check(only);
         }, 300);
       });
@@ -376,6 +379,13 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
   }
   const putAway = (file) => order(file, () => away(file)); // straight into the vault's own bin
 
+  // a file that arrives from elsewhere: what's there already stays as it is, unless a crash left only the beginning of it
+  const add = (file, data) => order(file, async () => {
+    try { await create(file, data); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    const was = await fs.readFile(file, 'utf8'); if (was.length < data.length && data.startsWith(was)) { await over(file, Buffer.from(data)); await mark(file); }
+    return false;
+  });
+
   /* ---------- the next start ---------- */
   // what couldn't be saved last time goes into the vault now. → [{ name, as, canvas }]: `as` if the note is a different
   // one by now, so the rescued text got its own. from: where this vault was before (its drive got another letter)
@@ -387,7 +397,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
       if (!file.startsWith(path.resolve(root) + path.sep)) continue;
       await order(file, async () => {
         let disk = null; try { disk = await fs.readFile(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        const told = { name: nameOf(file), canvas: /\.canvas$/i.test(file) };
+        const told = { name: nameOf(file), canvas: /\.canvas$/i.test(file), ...(isThought(file) ? { thought: true } : {}) };
         if (disk !== null && sameText(disk, s.text)) {} // it did arrive
         else if (disk === null || !disk.trim() || sameText(disk, s.base) || torn(disk, s.text, s.base)) {
           await fs.mkdir(path.dirname(file), { recursive: true }); await over(file, Buffer.from(s.text)); await mark(file);
@@ -413,7 +423,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
   }
 
   return {
-    saveText, saveSettings, getSettings, read, list, rename, make, trash, putAway, use, check, retry, restore, rescued, finish, settled, unwatch,
+    saveText, saveSettings, getSettings, read, list, rename, make, add, trash, putAway, use, check, retry, restore, rescued, finish, settled, unwatch,
     write: (file, data) => order(file, () => put(file, data)), // the app's own files
     get busy() { return pending.size > 0; }, get waiting() { return held.size > 0 || slow.size > 0; }, get lost() { return isLost; },
   };

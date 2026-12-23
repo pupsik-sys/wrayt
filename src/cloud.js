@@ -77,6 +77,9 @@ export function createCloud(api, app) {
   let away = false, todo = {}, soonT = null, where = '';
   const soon = (ms) => { if (!soonT) soonT = setTimeout(take, ms); };
   api.onVault?.((e) => {
+    if (e.type === 'back' || e.thoughts || e.thought) app.thoughts?.();
+    if (e.type === 'other' && e.thought) return say('A thought was also changed on another computer. Both are in Catch.');
+    if (e.type === 'later' && /^\d{4}(-\d\d){2}-\d{6}-/.test(e.name)) e.name = 'Catch';
     if (e.type === 'outside') { todo = { files: todo.files || !!(e.notes?.length || e.gone?.length || e.canvases?.length), settings: todo.settings || e.settings, pictures: todo.pictures || e.pictures }; soon(120); }
     if (e.type === 'other') { say(`“${e.name}” was also changed on another computer. That version is kept as “${e.as}”.`); todo.files = true; soon(120); }
     if (e.type === 'gone') { away = true; say(`${where || 'Your vault folder'} isn’t there right now. Just keep writing: your text is safe, and gets saved as soon as it’s back.`, 14000); }
@@ -149,10 +152,10 @@ export function createCloud(api, app) {
   const restore = async () => { kept.push(...(await api.restoreVault?.()) || []); };
   function restored() {
     const list = kept; kept = []; if (!list.length) return;
-    const one = list[0], name = one.as || one.name, t = document.createElement('div'); t.className = 'update-toast glass cloud-back';
-    const text = document.createElement('span'); text.textContent = `What you wrote last couldn’t be saved at the time. It’s back, in ${list.map((x) => `“${x.as || x.name}”`).join(', ')}.`;
+    const said = (x) => (x.thought ? 'Catch' : `“${x.as || x.name}”`), one = list[0], name = one.as || one.name, t = document.createElement('div'); t.className = 'update-toast glass cloud-back';
+    const text = document.createElement('span'); text.textContent = `What you wrote last couldn’t be saved at the time. It’s back, in ${[...new Set(list.map(said))].join(', ')}.`;
     const button = (label, run) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { t.remove(); run?.(); }; return b; };
-    t.append(text, button('Open', () => (one.canvas ? app.openCanvas(name) : app.open(name))), button('OK'));
+    t.append(text, button('Open', () => (one.thought ? app.openThoughts() : one.canvas ? app.openCanvas(name) : app.open(name))), button('OK'));
     document.body.append(t); requestAnimationFrame(() => t.classList.add('show'));
   }
 

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Catch</title>
+<meta name="description" content="Catch a thought for wrayt.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="format-detection" content="telephone=no">
+<!-- no manifest on purpose: then the home screen keeps this very address, with your pairing in it -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Catch">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/catch/icon.png">
+<link rel="icon" href="/catch/icon.png">
+<link rel="stylesheet" href="/catch/page.css">
+</head>
+<body>
+<main id="page" hidden>
+  <p id="note" role="status"></p>
+  <div id="sheet">
+    <textarea id="text" maxlength="12000" placeholder="Catch a thought" aria-label="Your thought" autocapitalize="sentences" autocomplete="off" enterkeyhint="enter" autofocus></textarea>
+    <div id="ghost" aria-hidden="true"></div>
+  </div>
+  <p id="hint" hidden>Keep it on your home screen: tap Share, then “Add to Home Screen”. <button id="hintOk">OK</button></p>
+  <button id="go"><span>Capture</span><span aria-hidden="true">Captured</span></button>
+  <p id="said" class="out" aria-live="polite"></p>
+</main>
+<section id="lonely" hidden>
+  <h1>Catch</h1>
+  <p id="why">This page needs your wrayt. On your PC, open Catch in wrayt, choose “Connect phone” and point your camera at the code.</p>
+  <label for="paste">Already connected in Safari? Copy the address there and paste it here</label>
+  <input id="paste" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false">
+</section>
+<noscript>Catch needs JavaScript.</noscript>
+<script type="module" src="/catch/page.js"></script>
+</body>
+</html>
