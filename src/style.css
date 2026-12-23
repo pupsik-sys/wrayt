@@ -544,7 +544,7 @@ body.canvas-on .scroll{visibility:hidden;pointer-events:none}
 .cv-text .cv-in{transform-origin:0 0;width:max-content;max-width:var(--wrap,620px)}
 .cv-text .ProseMirror{min-width:3px;white-space:pre-wrap}
 .cv-text .img-wrap.sketching{width:var(--wrap,560px)}
-.cv-text table{width:var(--wrap,560px);max-width:100%}
+.cv-text table,.cv-text .img-wrap.placed{width:var(--wrap,560px);max-width:100%}
 .cv-text .fold,.cv-text .ProseMirror pre{width:var(--wrap,auto);max-width:100%}
 .cv-shape{display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(255,255,255,var(--shade,1));border-radius:14px;overflow:hidden}
 .cv-shape.round{border-radius:50%}
@@ -569,9 +569,9 @@ body.canvas-on .scroll{visibility:hidden;pointer-events:none}
 .cv-note:hover .cv-note-open,.cv-note.picked .cv-note-open{opacity:1}
 .cv-note-open:hover{color:#fff;background:rgba(255,255,255,.08)}
 .cv-note-body{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
-.cv-note .cv-in{padding:14px 18px 18px}
+.cv-note .cv-in:not(:empty){padding:14px 18px 18px}
 .cv-note .ProseMirror{font-size:15px;line-height:1.65}
-.cv-note.gone .cv-note-body::after{content:'This note isn’t there any more';padding:0 18px;font:13px Inter;color:rgba(255,255,255,.35)}
+.cv-note.gone .cv-note-body::after{content:'This note isn’t there any more';display:block;padding:14px 18px;font:13px Inter;color:rgba(255,255,255,.35)}
 .cv-frame{border-radius:16px;pointer-events:none;box-shadow:inset 0 0 0 calc(1px*var(--inv,1)) rgba(255,255,255,.22);background:rgba(255,255,255,.018)}
 .cv-frame-name{position:absolute;left:0;bottom:100%;pointer-events:auto;transform-origin:0 100%;transform:scale(var(--inv,1));padding:3px 2px 6px;font:500 12px Inter;color:rgba(255,255,255,.5);white-space:nowrap;outline:none;cursor:default}
 .cv-frame.picked .cv-frame-name,.cv-frame-name:hover{color:#fff}

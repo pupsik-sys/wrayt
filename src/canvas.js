@@ -40,7 +40,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
 
   let name = null, doc = M.empty(), hist = [], future = [], sel = new Set(), cam = { x: 0, y: 0, z: 1 };
   let tool = 'select', penSize = 1, penInto = null, space = false, act = null, typing = null, guides = [], target = null;
-  let hold = null, chase = false; // hold: the edges that stay put while a box follows its words · chase: bring the caret into sight
+  let hold = null, chase = false, faces = 0; // hold: the edges that stay put while a box follows its words · chase: bring the caret into sight
   let mouse = { x: 0, y: 0 }, saveT = null, saving = null, raf = 0, linkT = 0, camT = 0, moveT = 0;
   const views = new Map(), wires = new Map(); // what's on the page for each item / arrow
 
@@ -130,6 +130,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     world.style.transform = `translate(${x}px,${y}px) scale(${z})`; world.style.setProperty('--inv', 1 / z);
     let g = GRID * z; while (g < 18) g *= 2; while (g > 44) g /= 2; // the dots stay about as far apart at every zoom
     root.style.backgroundSize = `${g}px ${g}px`; root.style.backgroundPosition = `${x % g}px ${y % g}px`;
+    if (faces !== document.fonts.size) { faces = document.fonts.size; loosenAll(); } // (your own fonts are added ready to use, without an event)
     let byId = showItems(); if (settle()) byId = showItems();
     for (const [id, v] of views) if (!byId.has(id)) v.drop();
     const live = new Set();
@@ -218,12 +219,13 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     if (it.kind === 'note') return [0, h && Math.ceil(h - 0.05) + v.el.firstChild.offsetHeight];
     if (it.kind === 'shape') return [0, it.md || v.dirty ? h + 20 : 0];
     let right = v.editor.isEmpty ? box.left + Math.max(24 * k, box.width) : box.left; const put = (r) => { if (r.right > right) right = r.right; };
-    for (const e of v.in.querySelectorAll('br,code,mark,pre,hr,table,.fold,.img-wrap')) for (const r of e.getClientRects()) put(r);
+    for (const e of v.in.querySelectorAll('br,code,mark,pre,hr,table,.fold,.img-wrap:not(.placed),.placed .img-box')) for (const r of e.getClientRects()) put(r);
     const words = document.createTreeWalker(v.in, NodeFilter.SHOW_TEXT);
     while (words.nextNode()) {
-      ruler.selectNode(words.currentNode); let last = null;
-      // (the space a line breaks at hangs over its end, as a piece of its own: that isn't part of the line)
-      for (const r of ruler.getClientRects()) { if (!last || r.top !== last.top || r.left < last.right - 0.1 * k) put(r); last = r; }
+      const n = words.currentNode; if (!n.data.trim()) continue;
+      ruler.setStart(n, n.length - n.data.trimStart().length); ruler.setEnd(n, n.data.trimEnd().length); let last = null;
+      // (spaces don't count, also not the one a line breaks at: that hangs over the end of the line, as a piece of its own)
+      for (const r of ruler.getClientRects()) { if (!last || r.top !== last.top || r.left < last.right - 0.1 * k || /[\u0590-\u08ff]/.test(n.data)) put(r); last = r; }
     }
     return [(right - box.left) / k, h];
   }
@@ -234,7 +236,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
       if (!v.seen || Math.abs(v.seen[0] - b.inlineSize) > 0.1 || Math.abs(v.seen[1] - b.blockSize) > 0.1) loosen(v);
     }
   });
-  document.fonts.addEventListener('loadingdone', () => { if (name) for (const v of views.values()) if (v.in) loosen(v); });
+  const loosenAll = () => { for (const v of views.values()) if (v.in) loosen(v); };
+  document.fonts.addEventListener('loadingdone', loosenAll);
   // typing past the edge: the note window scrolls, or the canvas moves along
   function follow() {
     if (!typing) return;
