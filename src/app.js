@@ -14,6 +14,7 @@ import { insertFold, openTablePicker } from './blocks.js';
 import { createSlash, heading } from './slash.js';
 import { createFinder } from './finder.js';
 import { nameKey, LOOKALIKE } from './names.js';
+import { noteTree } from './graph.js';
 import { createKeyScroll, smoothReveal } from './scrollkeys.js';
 import { createDotCursor } from './cursor.js';
 import { createCosmos } from './cosmos.js';
@@ -152,7 +153,7 @@ async function save() {
   if (n && n.text === text) return;
   try { await api.write(current, text); }
   catch { flash('Couldn’t save, trying again…'); saveTimer = setTimeout(save, 3000); return; } // disk full, file locked…: keep it and retry
-  if (n) { n.text = text; n.mtime = Date.now(); }
+  if (n) { n.text = text; n.mtime = Date.now(); resort(); }
   flash('Saved');
 }
 let flashT;
@@ -196,12 +197,18 @@ async function refresh() {
 }
 
 /* ---------- note tree (subnotes + your own order) ---------- */
-// parents live in .simpl/settings.json as { child: parent }; files stay flat so [[links]] keep working.
+// Notes sort themselves the way the Universe does: the main note (the big star) with its linked notes under it.
+// Where you put one by hand it stays: .simpl/settings.json, { child: parent }, '' = at the top. Files stay flat so [[links]] keep working.
 // order: the names in the order you placed them. Notes not placed yet (new ones) come first, newest first.
 const parents = () => (settings.parents ||= {});
 const order = () => (settings.order ||= []);
-const exists = (n) => notes.some((x) => x.name === n);
-const parentOf = (n) => { const p = parents()[n]; return p && exists(p) ? p : null; };
+let tree = new Map(); // note → the note it's under
+const parentOf = (n) => tree.get(n) || null;
+// after a link or a star size changed: does anything belong somewhere else now?
+function resort() {
+  const now = noteTree(notes, parents(), settings.sizes);
+  if (!drag && (now.size !== tree.size || [...now].some(([c, p]) => tree.get(c) !== p))) renderList();
+}
 const sorted = (list) => {
   const o = order();
   return [...list].sort((a, b) => {
@@ -214,9 +221,11 @@ const childrenOf = (p) => sorted(notes.filter((n) => parentOf(n.name) === p));
 const topLevel = () => sorted(notes.filter((n) => !parentOf(n.name)));
 const isAncestor = (a, n) => { for (let p = parentOf(n); p; p = parentOf(p)) if (p === a) return true; return false; };
 const collapsed = () => (settings.collapsed ||= {});
+const placed = () => notes.map((n) => n.name).filter((n) => n in parents()); // by hand
 
 function renderList() {
   // (searching is Ctrl+K now, so the sidebar always shows the tree)
+  tree = noteTree(notes, parents(), settings.sizes);
   const row = (n, depth) => {
     const kids = childrenOf(n.name), closed = collapsed()[n.name];
     return `<div class="item${n.name === current ? ' active' : ''}" data-name="${esc(n.name)}" data-depth="${depth}" style="padding-left:${10 + depth * 16}px">`
@@ -246,9 +255,21 @@ function placeNote(name, parent, ref, where) {
   else i = where === 'start' ? 0 : o.length;
   o.splice(i, 0, name);
   settings.order = o;
-  if (parent) { parents()[name] = parent; delete collapsed()[parent]; } else delete parents()[name];
+  if ((parent || null) !== parentOf(name)) parents()[name] = parent || ''; // moved by hand: from now on it stays there
+  if (parent) delete collapsed()[parent];
   api.setSettings(settings);
   renderList();
+}
+// let go of notes placed by hand: they go where their links say
+function sortSelf(names) {
+  const was = { ...parents() };
+  for (const n of names) delete parents()[n];
+  api.setSettings(settings); renderList();
+  const p = parentOf(names[0]);
+  toast(names.length > 1 ? 'All notes sort themselves now' : p ? `${names[0]} → under ${p}` : `${names[0]} stands on its own`, 'Undo', () => {
+    for (const n of names) if (!(n in parents())) parents()[n] = was[n];
+    api.setSettings(settings); renderList();
+  });
 }
 const setParent = (child, parent) => {
   placeNote(child, parent, parent ? null : parentOf(child), parent ? 'end' : 'after');
@@ -434,6 +455,7 @@ async function renameCurrent() {
   if (settings.order) { settings.order = settings.order.map((n) => (n === old ? name : n)); api.setSettings(settings); }
   if (settings.spots?.[old]) { settings.spots[name] = settings.spots[old]; delete settings.spots[old]; api.setSettings(settings); }
   if (settings.writeFont?.[old]) { settings.writeFont[name] = settings.writeFont[old]; delete settings.writeFont[old]; api.setSettings(settings); }
+  renderList();
   loading = true; loadText(editor, await api.read(current)); loading = false;
   $('title').value = name;
 }
@@ -613,7 +635,9 @@ $('notes').addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const name = d.dataset.name;
   showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: async () => { if (name !== current) await openNote(name); exportPdf(); } },
-    ...(parentOf(name) ? [{ label: 'Move to top level', run: () => setParent(name, null) }] : []), {
+    ...(parentOf(name) ? [{ label: 'Move to top level', run: () => setParent(name, null) }] : []),
+    ...(placed().includes(name) ? [{ label: 'Sort automatically', run: () => sortSelf([name]) },
+      ...(placed().length > 1 ? [{ label: `Sort all ${placed().length} I moved automatically`, run: () => sortSelf(placed()) }] : [])] : []), {
     label: 'Move to Recycle Bin',
     run: async () => {
       if (name === current) { clearTimeout(saveTimer); saveTimer = null; }
@@ -661,10 +685,10 @@ const uni = createUniverse($('sky'), {
     await api.write(from, next);
     const n = notes.find((x) => x.name === from); if (n) n.text = next;
     if (from === current) { loading = true; editor.commands.setContent(next); loading = false; }
-    canvas.noteChanged(from, next);
+    canvas.noteChanged(from, next); resort();
     flash(`Linked ${from} → ${to}`);
   },
-  onSize: (sizes) => { settings.sizes = sizes; api.setSettings(settings); },
+  onSize: (sizes) => { settings.sizes = sizes; api.setSettings(settings); resort(); },
   showMenu,
   elastic: () => prefs.elastic !== false,
 });
@@ -704,7 +728,7 @@ const canvas = createCanvas({
   // a note written in its window on the canvas (one that was deleted meanwhile stays deleted)
   saveNote: async (name, text) => {
     const n = notes.find((x) => nameKey(x.name) === nameKey(name)); if (!n || n.text === text) return;
-    await api.write(n.name, text); n.text = text; n.mtime = Date.now(); flash('Saved');
+    await api.write(n.name, text); n.text = text; n.mtime = Date.now(); resort(); flash('Saved');
   },
   pickNote: (then) => finder.show({ hint: 'Which note?', then: async (n) => { const name = n.isNew ? await makeNote(n.name) : n.name; await bringOld(name); if (canvasOn()) then(name); } }),
   setTyping: (e, target) => { typing = e || editor; fontTarget = target || null; },
