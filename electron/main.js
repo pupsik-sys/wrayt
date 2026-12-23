@@ -85,9 +85,9 @@ const reg = (key) => new Promise((done) => {
   require('child_process').execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), ['query', key], { windowsHide: true, timeout: 2000 }, (_, out) => done(out || ''));
 });
 // the folder Google Drive mirrors to, from its own list. Only a copy of that list is opened, never the real one
-async function driveMirrors() {
-  const from = path.join(process.env.LOCALAPPDATA || '', 'Google', 'DriveFS'), db = 'root_preference_sqlite.db';
-  if (!process.env.LOCALAPPDATA || !(await there(path.join(from, db)))) return [];
+async function driveMirrors(local) {
+  const from = path.join(local || '', 'Google', 'DriveFS'), db = 'root_preference_sqlite.db';
+  if (!local || !(await there(path.join(from, db)))) return [];
   const tmp = await fs.mkdtemp(path.join(app.getPath('temp'), 'wrayt-'));
   try {
     for (const f of [db, db + '-wal']) await fs.copyFile(path.join(from, f), path.join(tmp, f)).catch(() => {});
@@ -97,13 +97,13 @@ async function driveMirrors() {
 }
 const readLink = (p) => { try { return shell.readShortcutLink(p).target; } catch { return null; } };
 const finder = cloud.createFinder(!app.isPackaged && process.env.SIMPL_CLOUD ? pretendComputer(process.env.SIMPL_CLOUD) : {
-  fs, env: process.env, home: os.homedir(), reg, mirrors: driveMirrors,
+  fs, env: process.env, home: os.homedir(), reg, mirrors: () => driveMirrors(process.env.LOCALAPPDATA),
   drives: process.platform === 'win32' ? [...'DEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => l + ':\\') : [], readLink,
 });
 // dev-only test hook: a folder that plays this computer (home/, drives/G/, local/ = %LOCALAPPDATA%)
 function pretendComputer(root) {
   const sub = (p) => path.join(root, p), drives = () => { try { return require('fs').readdirSync(sub('drives')).map((d) => path.join(sub('drives'), d)); } catch { return []; } };
-  return { fs, readLink, home: sub('home'), reg: async () => '', env: { LOCALAPPDATA: sub('local'), OneDrive: sub('home/OneDrive') }, get drives() { return drives(); } };
+  return { fs, readLink, home: sub('home'), reg: async () => '', mirrors: () => driveMirrors(sub('local')), env: { LOCALAPPDATA: sub('local'), OneDrive: sub('home/OneDrive') }, get drives() { return drives(); } };
 }
 
 async function setVault(dir, from) {
