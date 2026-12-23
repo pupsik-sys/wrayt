@@ -1,7 +1,7 @@
 // Your canvases in groups: [{ name, items: [canvas names], closed? }], kept in the vault's settings as canvasGroups.
 // Plain data in, new data out, nothing here touches the page. A canvas is in one group at most.
-// Names of canvases that aren't there (yet: a vault can still be syncing) are skipped when showing the groups,
-// and only dropped for good by tidy(), the next time you change something yourself.
+// Names of canvases that aren't there (yet: a vault can still be syncing) are skipped when showing the groups, but never
+// dropped: when the canvas arrives it's in its group.
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const newest = (a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name);
 
@@ -48,11 +48,6 @@ export const groupOf = (groups, canvas) => groups.find((g) => g.items.includes(c
 export const drop = (groups, canvas) => groups.map((g) => (g.items.includes(canvas) ? { ...g, items: g.items.filter((n) => n !== canvas) } : g));
 export const put = (groups, canvas, name) => drop(groups, canvas).map((g) => (g.name === name ? { ...g, items: [...g.items, canvas] } : g)); // name null: in no group
 export const renamed = (groups, from, to) => drop(groups, to).map((g) => (g.items.includes(from) ? { ...g, items: g.items.map((n) => (n === from ? to : n)) } : g));
-// forget canvases that are gone. An empty list means the folder couldn't be read, so then nothing is forgotten
-export function tidy(groups, canvases) {
-  const there = new Set(canvases.map((c) => c.name)); if (!there.size) return groups;
-  return groups.map((g) => ({ ...g, items: g.items.filter((n) => there.has(n)) }));
-}
 
 /* ---------- the short list in the sidebar ---------- */
 const KEEP = 12;

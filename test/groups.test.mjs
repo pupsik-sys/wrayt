@@ -10,12 +10,11 @@ test('groups show their canvases, the last changed first, and the rest comes aft
   assert.deepEqual(a.groups.map((g) => [g.name, names(g.items)]), [['Film', ['Shot list', 'Act one']], ['Trip', ['Rome']]]);
   assert.deepEqual(names(a.rest), ['Later', 'Ideas']);
 });
-test('a canvas that is not there is skipped, but only forgotten by tidy, and never when no canvas could be read', () => {
+test('a canvas that is not there is skipped, but not forgotten: it may still be on its way from another computer', () => {
   const g = film(), there = [c('Act one')];
   assert.deepEqual(G.arrange(g, there).groups.map((x) => names(x.items)), [['Act one'], []]);
   assert.deepEqual(g, film());
-  assert.deepEqual(G.tidy(g, there).map((x) => x.items), [['Act one'], []]);
-  assert.deepEqual(G.tidy(g, []), film());
+  assert.deepEqual(G.arrange(G.fold(g, 'Film', false), [...there, c('Shot list')]).groups.map((x) => names(x.items).sort()), [['Act one', 'Shot list'], []]);
 });
 test('a damaged settings file never breaks the groups', () => {
   assert.deepEqual(G.read(undefined), []); assert.deepEqual(G.read('x'), []); assert.deepEqual(G.read({ a: 1 }), []);

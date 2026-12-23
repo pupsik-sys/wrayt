@@ -17,6 +17,15 @@
     </div>
   </div>
 
+  <!-- the vault's folder isn't there (yet), see cloud.js -->
+  <div id="waiting" class="welcome hidden">
+    <div class="welcome-card glass">
+      <div class="logo">wrayt</div>
+      <p id="waitText"></p><p id="waitPath"></p><p id="waitKept"></p>
+      <button id="waitOther" class="btn">Open another vault</button>
+    </div>
+  </div>
+
   <!-- sidebar -->
   <div class="edge" id="edge"></div>
   <div class="grip glass" id="grip"><i></i><i></i><i></i></div>
@@ -91,6 +100,10 @@
       <div class="set-row">
         <div><div class="set-name">Vault</div><div class="set-sub" id="setVault"></div></div>
         <button id="changeVault" class="set-btn">Change…</button>
+      </div>
+      <div class="set-row" id="cloudRow">
+        <div><div class="set-name" id="cloudName">Google Drive</div><div class="set-sub" id="cloudSub"></div></div>
+        <button id="cloudGo" class="set-btn"></button>
       </div>
       </div>
       <div class="set-body set-fonts hidden" data-pane="fonts">

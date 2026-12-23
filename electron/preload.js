@@ -1,11 +1,21 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+let settings = {}; // as the page last got or sent them: the main process can tell what changed here and what on another computer
 
 contextBridge.exposeInMainWorld('simpl', {
   currentVault: call('vault:current'),
   pickVault: call('vault:pick'),
   recentVaults: call('vault:recent'),
   switchVault: call('vault:switch'),
+  vaultClouds: call('vault:clouds'),
+  missingVault: call('vault:missing'),
+  restoreVault: call('vault:restore'),
+  onVault: (fn) => ipcRenderer.on('vault:event', (_, e) => fn(e)),
+  cloudState: call('cloud:state'),
+  moveToCloud: call('cloud:move'),
+  stopCloud: call('cloud:stop'),
+  showVault: call('cloud:show'),
+  onCloudProgress: (fn) => ipcRenderer.on('cloud:progress', (_, done, total) => fn(done, total)),
   list: call('notes:list'),
   read: call('notes:read'),
   write: call('notes:write'),
@@ -45,6 +55,6 @@ contextBridge.exposeInMainWorld('simpl', {
   openPdf: call('pdf:open'),
   pickPdfDir: call('pdf:pickDir'),
   openPdfDir: call('pdf:openDir'),
-  getSettings: call('settings:get'),
-  setSettings: call('settings:set'),
+  getSettings: async () => (settings = await ipcRenderer.invoke('settings:get')),
+  setSettings: (s) => { const base = settings; settings = s; return ipcRenderer.invoke('settings:set', s, base); },
 });

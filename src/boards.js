@@ -150,7 +150,7 @@ export function createBoards({ root, list, current, noteText, imageUrl, fontStac
     });
   }
   const sectionOf = (g) => [...listEl.children].find((s) => s.group === g);
-  function change(next) { save(G.tidy(next, list())); render(true); }
+  function change(next) { save(next); render(true); }
   function renameGroup(g, fresh) {
     const label = sectionOf(g)?.querySelector('.bd-gname'); if (!label) return;
     edit(label, g, (to, esc) => { if (to) change(G.rename(groups(), g, to).groups); else if (esc && fresh) change(G.remove(groups(), g)); }); // Esc right after "+ group": never mind
