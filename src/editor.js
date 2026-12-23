@@ -35,7 +35,7 @@ const WikiLinks = Extension.create({
           state.doc.descendants((node, pos) => {
             if (!node.isText) return;
             for (const m of node.text.matchAll(LINK_RE)) {
-              const name = m[1].split(/[|#]/)[0].trim();
+              const full = m[1].split('|')[0].trim(), name = noteExists(full) ? full : full.split('#')[0].trim();
               const a = pos + m.index, b = a + m[0].length;
               // brackets hide unless the cursor was moved into the link with the keyboard
               const br = 'wl-br' + (viaKeys && editor.isEditable && sFrom <= b && sTo >= a ? ' editing' : '');
