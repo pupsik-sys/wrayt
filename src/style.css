@@ -531,21 +531,21 @@ body.canvas-on .scroll{visibility:hidden;pointer-events:none}
 .cv-frames,.cv-items,.cv-labels{position:absolute;left:0;top:0;width:0;height:0}
 .cv-edges,.cv-pen{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none;fill:none;stroke:#fff;stroke-linecap:round;stroke-linejoin:round}
 .cv-frames{z-index:0}.cv-edges{z-index:1}.cv-items{z-index:2}.cv-labels{z-index:3}.cv-pen{z-index:4}
-.cv-item{position:absolute;left:0;top:0;cursor:default}
+.cv-item{position:absolute;left:0;top:0;transform-origin:0 0;cursor:default}
 .cv-in{pointer-events:none}
 .cv-in .wikilink{pointer-events:auto}
 .typing .cv-in{pointer-events:auto;user-select:text;cursor:text}
 #cv .ProseMirror{min-height:0}
 #cv .ProseMirror > :first-child{margin-top:0}
 #cv .ProseMirror > :last-child,#cv .ProseMirror li:last-child > p:last-child{margin-bottom:0}
-#cv[data-tool="select"] .cv-item:not(.picked):not(.cv-frame):not(.cv-ink):hover{outline:calc(1px*var(--inv,1)) solid rgba(255,255,255,.18);outline-offset:calc(3px*var(--inv,1))}
-#cv .cv-item.aim{outline:calc(2px*var(--inv,1)) solid rgba(255,255,255,.75)!important;outline-offset:calc(4px*var(--inv,1))}
-.cv-text .cv-in{transform-origin:0 0}
-.cv-text.auto .cv-in{width:max-content;max-width:620px}
-.cv-text.auto .img-wrap.sketching{width:560px}
-.cv-text.auto .ProseMirror{min-width:3px}
-.cv-text.auto .ProseMirror p.is-editor-empty:first-child::before{float:none;height:auto}
-.cv-text.auto table{width:560px}
+#cv[data-tool="select"] .cv-item:not(.picked):not(.cv-frame):not(.cv-ink):hover{outline:calc(1px*var(--inv,1)*var(--k,1)) solid rgba(255,255,255,.18);outline-offset:calc(3px*var(--inv,1)*var(--k,1))}
+#cv .cv-item.aim{outline:calc(2px*var(--inv,1)*var(--k,1)) solid rgba(255,255,255,.75)!important;outline-offset:calc(4px*var(--inv,1)*var(--k,1))}
+/* the room a text's lines have (--wrap: set by pulling a side); its box is measured from the words, see roomOf */
+.cv-text .cv-in{transform-origin:0 0;width:max-content;max-width:var(--wrap,620px)}
+.cv-text .ProseMirror{min-width:3px;white-space:pre-wrap}
+.cv-text .img-wrap.sketching{width:var(--wrap,560px)}
+.cv-text table,.cv-text .img-wrap.placed{width:var(--wrap,560px);max-width:100%}
+.cv-text .fold,.cv-text .ProseMirror pre{width:var(--wrap,auto);max-width:100%}
 .cv-shape{display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(255,255,255,var(--shade,1));border-radius:14px;overflow:hidden}
 .cv-shape.round{border-radius:50%}
 .cv-shape.soft{background:rgba(26,26,27,1)}
@@ -568,10 +568,10 @@ body.canvas-on .scroll{visibility:hidden;pointer-events:none}
 .cv-note-open{flex:none;width:28px;height:28px;border:0;border-radius:8px;background:none;color:rgba(255,255,255,.55);cursor:pointer;opacity:0;transition:opacity .2s,background .15s,color .15s}
 .cv-note:hover .cv-note-open,.cv-note.picked .cv-note-open{opacity:1}
 .cv-note-open:hover{color:#fff;background:rgba(255,255,255,.08)}
-.cv-note-body{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;padding:14px 18px 18px;overscroll-behavior:contain}
+.cv-note-body{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
+.cv-note .cv-in:not(:empty){padding:14px 18px 18px}
 .cv-note .ProseMirror{font-size:15px;line-height:1.65}
-.cv-note.typing .ProseMirror{min-height:100%}
-.cv-note.gone .cv-note-body::after{content:'This note isn’t there any more';font:13px Inter;color:rgba(255,255,255,.35)}
+.cv-note.gone .cv-note-body::after{content:'This note isn’t there any more';display:block;padding:14px 18px;font:13px Inter;color:rgba(255,255,255,.35)}
 .cv-frame{border-radius:16px;pointer-events:none;box-shadow:inset 0 0 0 calc(1px*var(--inv,1)) rgba(255,255,255,.22);background:rgba(255,255,255,.018)}
 .cv-frame-name{position:absolute;left:0;bottom:100%;pointer-events:auto;transform-origin:0 100%;transform:scale(var(--inv,1));padding:3px 2px 6px;font:500 12px Inter;color:rgba(255,255,255,.5);white-space:nowrap;outline:none;cursor:default}
 .cv-frame.picked .cv-frame-name,.cv-frame-name:hover{color:#fff}
