@@ -735,7 +735,7 @@ async function openCanvas(name, how) { // → true once it's open
   closeUniverse();
   if (canvas.name === name) { boards.close(); return true; }
   const mine = ++turn;
-  await leaveAll();
+  await leaveAll(); await canvasNaming;
   await Promise.all(making.values()); await refresh(); // the note windows show what's really on disk
   if (mine !== turn) return;
   try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); }
@@ -747,7 +747,9 @@ async function openCanvas(name, how) { // → true once it's open
   return true;
 }
 // everything that goes by a canvas's name follows when it gets another one
-async function renameCanvas(from, to) { // → the name it has now
+let canvasNaming = null; // (still being renamed: don't list the files in the middle of it)
+const renameCanvas = (from, to) => (canvasNaming = renameFile(from, to).finally(() => { canvasNaming = null; }));
+async function renameFile(from, to) { // → the name it has now
   const now = await api.renameCanvas(from, to); if (now === from) return from;
   const cams = settings.canvasCams || {}, wf = settings.writeFont || {};
   if (cams[from]) { cams[now] = cams[from]; delete cams[from]; }
@@ -810,7 +812,7 @@ const boards = createBoards({
   onOpen: async () => { // it shows at once; what you were writing is saved, and what's on disk read again, behind it
     const c = canvas.pending && canvases.find((x) => x.name === canvas.name); if (c) c.mtime = Date.now();
     side.classList.remove('open'); popups.hide(); hideMenu();
-    await leaveAll(); await refresh();
+    await leaveAll(); await canvasNaming; await refresh();
   },
   onClose: (back) => { // back: where the cursor was, when you return to what was open before
     if (!back || $('uni').classList.contains('on') || canvasOn()) return;

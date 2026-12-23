@@ -219,12 +219,12 @@ export function createBoards({ root, list, current, noteText, imageUrl, fontStac
   function step(by, row) {
     const all = shownCards(); if (!sel) return pick(all.find((el) => el.classList.contains('cur')) || all[0]);
     if (!row) return pick(all[all.indexOf(sel) + by] || sel);
-    const y = sel.offsetTop, x = sel.offsetLeft, rest = all.filter((el) => (el.offsetTop - y) * by > 4), at = by > 0 ? Math.min(...rest.map((el) => el.offsetTop)) : Math.max(...rest.map((el) => el.offsetTop));
-    pick(rest.filter((el) => Math.abs(el.offsetTop - at) < 4).sort((a, b) => Math.abs(a.offsetLeft - x) - Math.abs(b.offsetLeft - x))[0] || sel);
+    const spot = new Map(all.map((el) => [el, el.getBoundingClientRect()])), { x, y } = spot.get(sel), rest = all.filter((el) => (spot.get(el).y - y) * by > 4), tops = rest.map((el) => spot.get(el).y * by), next = Math.min(...tops);
+    pick(rest.filter((_, i) => tops[i] - next < 4).sort((a, b) => Math.abs(spot.get(a).x - x) - Math.abs(spot.get(b).x - x))[0] || sel); // the nearest one in the row above or below
   }
-  // true = it was for this page (nothing under it may see it)
+  // true = it was for this page, nothing under it may see it (defaultPrevented: the search bar just took it)
   function key(e) {
-    if (!shown || busy()) return false; const k = e.key, done = (f) => { e.preventDefault(); f?.(); return true; };
+    if (!shown || e.defaultPrevented || busy()) return false; const k = e.key, done = (f) => { e.preventDefault(); f?.(); return true; };
     if (menuOpen()) return done(k === 'Escape' ? hideMenu : null);
     if (drag) return done(k === 'Escape' ? () => drop(false) : null);
     if (e.altKey && !e.getModifierState('AltGraph')) return true;

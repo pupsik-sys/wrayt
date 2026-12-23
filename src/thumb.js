@@ -61,7 +61,7 @@ export function layout(md, width, { fs = 16.5, lh = 1.75, max = Infinity, wide, 
   return { lines: out, h: y };
 }
 function wrap(text, room, wide) {
-  if (wide(text) <= room * 1.01 + 2) return [text]; // (the box of a text fits its words exactly: a hair of rounding mustn't break the line)
+  if (text.length < 200 && wide(text) <= room * 1.01 + 2) return [text]; // (the box of a text fits its words exactly: a hair of rounding mustn't break the line)
   const out = [], gap = wide(' '); let cur = '', w = 0;
   for (const word of text.split(' ')) { const n = wide(word); if (cur && w + gap + n > room * 1.01 + 2) { out.push(cur); cur = word; w = n; } else { cur = cur ? cur + ' ' + word : word; w += (w ? gap : 0) + n; } }
   return [...out, cur];
@@ -130,7 +130,7 @@ export function draw(g, doc, { w, h, dpr = 1, picture, noteText, family }) {
   }
   // words in a box, in the canvas's own measures: at (x, y) on the picture, z = scale
   function words(md, x, y, z, width, max, { fs, lh, center, color = '255,255,255', shade = 1, ff }) {
-    const wide = (t, s) => (s.fs * z < read ? t.length * s.fs * 0.5 : measure(g, t, s, ff)), l = layout(md, width, { fs, lh, max, wide, ratio: (src, c) => { const i = picture(src); return i ? (i.height * (c?.[3] || 1)) / (i.width * (c?.[2] || 1)) : 0.6; } });
+    const l = layout(md, width, { fs, lh, max, wide: (t, s) => measure(g, t, s, ff), ratio: (src, c) => { const i = picture(src); return i ? (i.height * (c?.[3] || 1)) / (i.width * (c?.[2] || 1)) : 0.6; } });
     base(x, center ? y - (Math.min(l.h, max) * z) / 2 : y, z);
     const thin = 0.9 / z, ink = (a) => { g.fillStyle = g.strokeStyle = `rgba(${color},${a * shade})`; };
     for (const o of l.lines) {
