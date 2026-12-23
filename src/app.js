@@ -20,21 +20,29 @@ import { createDotCursor } from './cursor.js';
 import { createCosmos } from './cosmos.js';
 import { createCanvas } from './canvas.js';
 import { plainText, renameNote as renameOnCanvas } from './canvas-model.js';
+import { createBoards } from './boards.js';
+import * as Groups from './groups.js';
 
 const api = window.simpl || mockApi(); // mock only when previewed outside the desktop app
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let notes = [];          // [{name, mtime, text}]
-let canvases = [];       // [{name, text}]
+let canvases = [];       // [{name, mtime, text}]
 let current = null;      // open note name (none while a canvas is open)
 let settings = {};
 let saveTimer = null, loading = false;
 
 const noteExists = (n) => notes.some((x) => nameKey(x.name) === nameKey(n));
 
-// an open canvas gets the first look at every key (V, T, Delete, Ctrl+Z…)
-addEventListener('keydown', (e) => { if (canvas?.key(e)) e.stopImmediatePropagation(); });
+// Ctrl+J: all canvases, from anywhere (before any editor or field sees it, but not over the settings)
+addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'j') return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!e.repeat && $('settings').classList.contains('hidden') && $('welcome').classList.contains('hidden')) { finder.hide(false); boards.toggle(); }
+}, true);
+// the page with all canvases, then an open canvas, get the first look at every key (V, T, Delete, Ctrl+Z…)
+addEventListener('keydown', (e) => { if (boards?.key(e) || canvas?.key(e)) e.stopImmediatePropagation(); });
 
 /* ---------- editor ---------- */
 // drawings (Ctrl+D): each one is a picture inside the text
@@ -235,7 +243,9 @@ function renderList() {
   };
   $('notes').innerHTML = topLevel().map((n) => row(n, 0)).join('');
   $('canvasLabel').classList.toggle('hidden', !canvases.length);
-  $('canvases').innerHTML = canvases.map((c) => `<div class="item${canvas?.name === c.name ? ' active' : ''}" data-canvas="${esc(c.name)}"><i class="grid"></i><span class="nm">${esc(c.name)}</span></div>`).join('');
+  $('canvases').innerHTML = Groups.lately(settings.recentCanvases, canvases).map((c) => `<div class="item${canvas?.name === c.name ? ' active' : ''}" data-canvas="${esc(c.name)}"><i class="grid"></i><span class="nm">${esc(c.name)}</span></div>`).join('');
+  $('allCanvases').classList.toggle('hidden', !canvases.length); $('canvasCount').textContent = canvases.length;
+  boards?.refresh();
 }
 
 // every note in the order you see it (collapsed ones included)
@@ -409,7 +419,7 @@ async function openNote(name) {
   $('title').value = current;
   settings.last = current; delete settings.lastCanvas; api.setSettings(settings);
   renderList();
-  closeUniverse();
+  closeUniverse(); boards.close();
   restoreSpot(n);
 }
 
@@ -693,6 +703,7 @@ const uni = createUniverse($('sky'), {
   elastic: () => prefs.elastic !== false,
 });
 async function openUniverse() {
+  boards.close();
   await leaveAll();
   await Promise.all(making.values()); await refresh(); // always draw what's really on disk
   side.classList.remove('open'); popups.hide();
@@ -717,7 +728,7 @@ const finder = createFinder({
   getNotes: () => notes, getCanvases: () => canvases.map((c) => ({ name: c.name, canvas: true, text: (c.plain = c.of === c.text ? c.plain : plainText(c.of = c.text)) })),
   isOpen: (it) => (it.canvas ? canvas.name === it.name : current === it.name),
   open: (it) => (it.canvas ? openCanvas(it.name) : openNote(it.name)),
-  onClose: () => { if (!$('uni').classList.contains('on') && !canvasOn()) editor.view.focus(); },
+  onClose: () => { if (boards.isOpen()) boards.focus(); else if (!$('uni').classList.contains('on') && !canvasOn()) editor.view.focus(); },
 });
 
 /* ---------- canvases ---------- */
@@ -732,39 +743,61 @@ const canvas = createCanvas({
   },
   pickNote: (then) => finder.show({ hint: 'Which note?', then: async (n) => { const name = n.isNew ? await makeNote(n.name) : n.name; await bringOld(name); if (canvasOn()) then(name); } }),
   setTyping: (e, target) => { typing = e || editor; fontTarget = target || null; },
-  busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
+  busy: () => boards.isOpen() || $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
   spell: () => String(!!prefs.spellcheck),
   onSave: async (name, text) => {
     const c = canvases.find((x) => x.name === name); if (!c || c.text === text) return false;
-    await api.writeCanvas(name, text); c.text = text; return true;
+    await api.writeCanvas(name, text); c.text = text; c.mtime = Date.now(); return true;
   },
-  onRename: async (from, to) => {
-    const now = await api.renameCanvas(from, to); if (now === from) return from;
-    const cams = settings.canvasCams || {}, wf = settings.writeFont || {};
-    if (cams[from]) { cams[now] = cams[from]; delete cams[from]; }
-    if (wf['canvas:' + from]) { wf['canvas:' + now] = wf['canvas:' + from]; delete wf['canvas:' + from]; }
-    if (settings.lastCanvas === from) settings.lastCanvas = now; api.setSettings(settings); canvases = await api.listCanvases(); setTimeout(renderList);
-    return now;
-  },
+  onRename: (from, to) => renameCanvas(from, to),
   getCam: (n) => settings.canvasCams?.[n],
   setCam: (n, c) => { (settings.canvasCams ||= {})[n] = c; api.setSettings(settings); },
 });
 const canvasOn = () => canvas.isOpen;
 async function makeNote(name) { const made = await api.create(name); await refresh(); return made; }
-async function openCanvas(name, how) {
+async function openCanvas(name, how) { // → true once it's open
   closeUniverse();
-  if (canvas.name === name) return;
+  if (canvas.name === name) { boards.close(); return true; }
   const mine = ++turn;
-  await leaveAll();
+  await leaveAll(); await canvasNaming;
   await Promise.all(making.values()); await refresh(); // the note windows show what's really on disk
   if (mine !== turn) return;
   try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); }
   catch { flash('This canvas can’t be opened, its file is damaged'); return; }
   current = null; popups.hide(); editor.view.dom.blur();
   document.body.classList.add('canvas-on');
-  settings.lastCanvas = name; api.setSettings(settings);
-  renderList();
+  settings.lastCanvas = name; settings.recentCanvases = Groups.used(settings.recentCanvases, name); api.setSettings(settings);
+  boards.close(); renderList();
+  return true;
 }
+// everything that goes by a canvas's name follows when it gets another one
+let canvasNaming = null; // (still being renamed: don't list the files in the middle of it)
+const renameCanvas = (from, to) => (canvasNaming = renameFile(from, to).finally(() => { canvasNaming = null; }));
+async function renameFile(from, to) { // → the name it has now
+  const now = await api.renameCanvas(from, to); if (now === from) return from;
+  const cams = settings.canvasCams || {}, wf = settings.writeFont || {};
+  if (cams[from]) { cams[now] = cams[from]; delete cams[from]; }
+  if (wf['canvas:' + from]) { wf['canvas:' + now] = wf['canvas:' + from]; delete wf['canvas:' + from]; }
+  if (settings.lastCanvas === from) settings.lastCanvas = now;
+  if (settings.recentCanvases) settings.recentCanvases = [...new Set(settings.recentCanvases.map((n) => (n === from ? now : n)))];
+  if (settings.canvasGroups) settings.canvasGroups = Groups.renamed(Groups.read(settings.canvasGroups), from, now);
+  api.setSettings(settings); boards.renamed(from, now); canvases = await api.listCanvases(); setTimeout(renderList);
+  return now;
+}
+async function trashCanvas(name) {
+  const open = canvas.name === name; if (open) await leaveCanvas();
+  try { await api.trashCanvas(name); }
+  catch { flash('Couldn’t move it to the Recycle Bin'); if (open) openCanvas(name); return; }
+  if (settings.canvasCams) delete settings.canvasCams[name];
+  if (settings.writeFont) delete settings.writeFont['canvas:' + name];
+  if (settings.lastCanvas === name) delete settings.lastCanvas;
+  if (settings.recentCanvases) settings.recentCanvases = settings.recentCanvases.filter((n) => n !== name);
+  if (settings.canvasGroups) settings.canvasGroups = Groups.drop(Groups.read(settings.canvasGroups), name);
+  api.setSettings(settings); await refresh(); flash('Moved to the Recycle Bin');
+  if (open && !boards.isOpen()) openLast();
+}
+const openLast = () => (notes.length ? openNote((notes.find((n) => n.name === settings.last) || notes[0]).name) : newNote());
+const exportCanvas = async (name) => { if (await openCanvas(name)) exportPdf(); };
 // a note from before 0.5.9 may still have its drawings on the old layer: turn them into pictures before it's shown in a window
 // (the page under the canvas isn't in use, so it can do that)
 async function bringOld(name) {
@@ -774,28 +807,48 @@ async function bringOld(name) {
   await convertOld(editor, name).catch(() => {});
 }
 async function leaveCanvas() { await canvas.close(); document.body.classList.remove('canvas-on'); }
-$('newCanvas').addEventListener('click', async () => {
-  const name = await api.createCanvas('Canvas'); await refresh();
+async function newCanvas(group = null) { // (in one of your groups, or in none, also when an older one of that name was in one)
+  const name = await api.createCanvas('Canvas');
+  if (settings.canvasGroups) { settings.canvasGroups = Groups.put(Groups.read(settings.canvasGroups), name, group); api.setSettings(settings); }
+  await refresh();
   side.classList.remove('open'); openCanvas(name, { rename: true });
-});
+}
+$('newCanvas').addEventListener('click', () => newCanvas());
+$('allCanvases').addEventListener('click', () => boards.open());
 $('canvases').addEventListener('click', (e) => { const d = e.target.closest('[data-canvas]'); if (d) openCanvas(d.dataset.canvas); });
 $('canvases').addEventListener('contextmenu', (e) => {
   const d = e.target.closest('[data-canvas]'); if (!d) return;
   e.preventDefault(); const name = d.dataset.canvas;
-  showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: async () => { await openCanvas(name); exportPdf(); } }, { label: 'Move to Recycle Bin', run: async () => {
-    const open = canvas.name === name; if (open) await leaveCanvas();
-    await api.trashCanvas(name);
-    if (settings.canvasCams) delete settings.canvasCams[name];
-    delete settings.lastCanvas; api.setSettings(settings); await refresh();
-    if (open) notes.length ? openNote((notes.find((n) => n.name === settings.last) || notes[0]).name) : newNote();
-  } }]);
+  showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: () => exportCanvas(name) }, { label: 'Move to Recycle Bin', run: () => trashCanvas(name) }]);
+});
+
+/* ---------- Ctrl+J: all canvases on one page ---------- */
+const boards = createBoards({
+  root: $('boards'), list: () => canvases, current: () => canvas.name, showMenu, hideMenu, fontStack, flash: (m) => flash(m),
+  noteText: (n) => notes.find((x) => nameKey(x.name) === nameKey(n))?.text, imageUrl: (rel) => api.imageUrl(rel),
+  saved: () => settings.canvasGroups, save: (groups) => { settings.canvasGroups = groups; api.setSettings(settings); },
+  open: openCanvas, create: newCanvas, trash: trashCanvas, exportPdf: exportCanvas,
+  rename: async (from, to) => {
+    const open = canvas.name === from; if (open) await canvas.flush();
+    const now = await renameCanvas(from, to); if (open && canvas.name === from) canvas.renamed(now); return now;
+  },
+  menuOpen: () => !$('ctx').classList.contains('hidden'), busy: () => !$('settings').classList.contains('hidden') || finder.isOpen(),
+  onOpen: async () => { // it shows at once; what you were writing is saved, and what's on disk read again, behind it
+    const c = canvas.pending && canvases.find((x) => x.name === canvas.name); if (c) c.mtime = Date.now();
+    side.classList.remove('open'); popups.hide(); hideMenu();
+    await leaveAll(); await canvasNaming; await refresh();
+  },
+  onClose: (back) => { // back: where the cursor was, when you return to what was open before
+    if (!back || $('uni').classList.contains('on') || canvasOn()) return;
+    if (!current) openLast(); else if (editor.view.dom.contains(back)) editor.view.focus(); else if (back === $('title')) back.focus();
+  },
 });
 
 /* ---------- reading with the keyboard: Esc leaves the text, ↑ ↓ glide, Enter goes back in ---------- */
 const keyScroll = createKeyScroll({
   scroll: $('scroll'), editor,
   busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen()
-    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden') || canvasOn(),
+    || !$('ctx').classList.contains('hidden') || !$('fontPick').classList.contains('hidden') || canvasOn() || boards.isOpen(),
 });
 
 /* ---------- global keys ---------- */
@@ -803,7 +856,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); side.classList.remove('open'); hidePop(); finder.show(); }
   if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); if (!$('uni').classList.contains('on') && $('settings').classList.contains('hidden') && (!canvasOn() || canvas.isTyping())) drawAtCursor(ed()); }
-  if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') ? closeUniverse() : openUniverse(); }
+  if (e.ctrlKey && e.key.toLowerCase() === 'g') { e.preventDefault(); $('uni').classList.contains('on') && !boards.isOpen() ? closeUniverse() : openUniverse(); }
   if (e.key === 'Escape' && $('uni').classList.contains('on')) closeUniverse();
 });
 addEventListener('beforeunload', () => { sketcher.finish(); if (canvasOn()) canvas.flush(); if (saveTimer) save(); if (spotT) spotNow(); });

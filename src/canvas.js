@@ -669,5 +669,6 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     get isOpen() { return !!name; }, get name() { return name; }, open, close, flush, key, noteChanged, notesChanged, print, fit, stopTyping,
     isTyping: () => !!typing, holds: (el) => !!typing?.v.el.contains(el), dropNote(n, x, y) { if (x === undefined) return addNote(n); const [a, b] = at(x, y); addNote(n, a, b); },
     get pending() { return !!saveT; },
+    renamed(n) { if (!name) return; name = title.value = n; rememberCam(); }, // (from the page with all canvases)
   };
 }
