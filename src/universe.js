@@ -37,8 +37,6 @@ const load = (f) => Object.assign(new Image(), { src: new URL(`./stars/${f}.png`
 const STARS = [load('big-0'), load('big-1')];
 
 export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elastic = () => true }) {
-  // elastic off: a star you drop stays exactly there (pinned), and dragging never tugs its neighbours
-  const pinned = new Set();
   const g = sky.getContext('2d');
   let N = [], links = [], manual = {};
   const pos = new Map(); // keep star positions between openings: name → { x, y }
@@ -129,10 +127,10 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     const graph = linkGraph(notes, parentMap);
     links = graph.links;
     N = notes.map((n, i) => { const v = hash(n.name); return { n: n.name, x: 0, y: 0, vx: 0, vy: 0, gx: 0, gy: 0, ph: (v % 628) / 100, deg: graph.deg[i], v }; });
-    const stars = N.map((s, i) => ({ name: s.n, size: sizeOf(i), ...pos.get(s.n) })), here = stars.filter((s) => s.x !== undefined).length;
+    const stars = N.map((s, i) => ({ name: s.n, size: sizeOf(i), x: pos.get(s.n)?.x, y: pos.get(s.n)?.y })), here = stars.filter((s) => s.x !== undefined).length;
     if (here * 2 < N.length || !here) { // the first time, or another vault: a whole new map
       const map = starMap(stars, links);
-      pos.clear(); pinned.clear(); settle(map, map); trip = null; cam = framed();
+      pos.clear(); settle(map, map); trip = null; cam = framed();
     } else {
       links.forEach((l) => { l.fresh = !known.has(linkName(l)); });
       const map = here < N.length || links.some((l) => l.fresh) ? growMap(stars, links) : stars;
@@ -168,13 +166,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
   }
   const held = () => (drag && drag.type === 'star' && drag.moved ? drag.i : -1);
 
-  function physics(dt) {
-    const h = held(), el = elastic();
-    if (el) pinned.clear();
-    if (h < 0 && still) return;
-    // stars on their way to a new place
-    const was = left(); glide = Math.min(1, glide + (calm.matches ? 1 : dt / 1300)); const rest = left();
-    if (was > rest) N.forEach((s, i) => { if (i !== h) { s.x += s.gx * (was - rest); s.y += s.gy * (was - rest); } });
+  function pullAndPush(h, rest) {
     // two stars that aren't connected ease apart when one is put into the other's room. The star in your hand can be dropped onto others.
     const room = N.map((_, i) => ROOM[sizeOf(i)] * 0.9);
     for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
@@ -184,7 +176,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
       const f = ((near - d) * 0.008) / d; a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
     }
     links.forEach((l) => {
-      const { a, b } = l, A = N[a], B = N[b], hand = a === h || b === h; if (hand && !el) return; // not elastic: the star in your hand moves alone
+      const { a, b } = l, A = N[a], B = N[b], hand = a === h || b === h;
       const wx = (B.gx - A.gx) * rest, wy = (B.gy - A.gy) * rest; // still to go, so nothing pulls on the way
       // the star in your hand can go around the ones it's connected to; its own single-link stars keep their places around it
       if (hand && (N[a === h ? b : a].deg > 1 || N[h].deg === 1)) {
@@ -194,6 +186,15 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
       const k = (hand ? 0.012 : 0.004) * (l.fresh ? 1 - rest : 1); // pulled along a bit harder by the star you're moving
       const fx = (B.x - A.x - l.x + wx) * k, fy = (B.y - A.y - l.y + wy) * k; A.vx += fx; A.vy += fy; B.vx -= fx; B.vy -= fy;
     });
+  }
+
+  function physics(dt) {
+    const h = held(), el = elastic();
+    if (h < 0 && still) return;
+    // stars on their way to a new place
+    const was = left(); glide = Math.min(1, glide + (calm.matches ? 1 : dt / 1300)); const rest = left();
+    if (was > rest) N.forEach((s, i) => { if (i !== h) { s.x += s.gx * (was - rest); s.y += s.gy * (was - rest); } });
+    if (el) pullAndPush(h, rest); // elastic off: the star in your hand moves alone and stays exactly where you drop it
     let fast = 0;
     N.forEach((s, i) => {
       if (i === h) {
@@ -203,8 +204,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
           const nx = s.x + (p.x - s.x) * 0.45, ny = s.y + (p.y - s.y) * 0.45;
           s.vx = nx - s.x; s.vy = ny - s.y; s.x = nx; s.y = ny;
         } else { s.x = p.x; s.y = p.y; s.vx = s.vy = 0; }
-      } else if (pinned.has(s.n)) { s.vx = s.vy = 0; }
-      else { s.vx *= 0.86; s.vy *= 0.86; s.x += s.vx; s.y += s.vy; fast = Math.max(fast, Math.abs(s.vx), Math.abs(s.vy)); }
+      } else { s.vx *= 0.86; s.vy *= 0.86; s.x += s.vx; s.y += s.vy; fast = Math.max(fast, Math.abs(s.vx), Math.abs(s.vy)); }
     });
     still = h < 0 && glide === 1 && fast < 0.005;
   }
@@ -393,8 +393,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
   sky.addEventListener('pointerup', (e) => {
     if (drag && drag.type === 'star') {
       const i = drag.i, j = hit(e.clientX, e.clientY, i);
-      if (drag.moved && !elastic()) { // it stays here, and the ones it's connected to stay where they are
-        pinned.add(N[i].n); N[i].gx = N[i].gy = 0;
+      if (drag.moved && !elastic()) { // this is how it stands to its connected stars from now on
+        N[i].gx = N[i].gy = 0;
         for (const l of links) if (l.a === i || l.b === i) { const A = N[l.a], B = N[l.b]; l.x = B.x + B.gx * left() - A.x - A.gx * left(); l.y = B.y + B.gy * left() - A.y - A.gy * left(); }
       } else if (drag.moved) { N[i].vx *= 0.9; N[i].vy *= 0.9; } // fling: keeps most of its speed, then glides out
       if (!drag.moved) onOpen(N[i].n);
@@ -425,7 +425,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
   return {
     setData,
     start() { if (!running) { running = true; born = last = performance.now(); frame(); } },
-    stop() { running = false; },
+    // whatever is still swinging or on its way comes to rest at once, so it isn't kept in the middle of a move
+    stop() { running = false; drag = null; for (const end = performance.now() + 60; !still && performance.now() < end;) physics(50); },
     // back to the whole map; the wheel or a drag takes over at any moment
     center() { if (calm.matches) cam = framed(); else trip = { from: cam, to: framed(), at: performance.now() }; },
   };

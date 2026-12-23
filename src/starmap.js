@@ -23,7 +23,7 @@ const TAU = Math.PI * 2;
 // are always shown, also from far away, where they take more of the map)
 function star({ name, size }) {
   const room = ROOM[size], small = size === 'small', n = Math.min(name.length, 40);
-  return { name, size, room, x: 0, y: 0, next: [], tag: { w: n * (small ? 2.9 : 5.2), h: small ? 8 : 11, y: small ? 46 : room * 0.45 + 43 } };
+  return { name, size, room, x: 0, y: 0, next: [], tag: { w: n * (small ? 2.9 : 6.4), h: small ? 8 : 15, y: small ? 46 : room * 0.46 + 51 } };
 }
 
 // every two stars that may be near each other (cell: how near), once
@@ -141,11 +141,11 @@ function shape(group) {
   for (const s of core) { s.x -= mx; s.y -= my; xx += s.x * s.x; yy += s.y * s.y; xy += s.x * s.y; }
   if (core.length > 1) turned(core, -Math.atan2(2 * xy, xx - yy) / 2);
   const flat = core.map((s) => [s.x, s.y]), lean = (r() < 0.5 ? -1 : 1) * (0.12 + r() * 0.2), first = r() * TAU;
-  const put = (k) => { core.forEach((s, i) => { [s.x, s.y] = flat[i]; }); turned(core, lean + k * 0.09 * (lean < 0 ? 1 : -1)); for (const s of core) fanOut(s, first + k * 0.4); };
+  const put = (k) => { core.forEach((s, i) => { [s.x, s.y] = flat[i]; }); turned(core, lean + k * 0.09 * (lean < 0 ? 1 : -1)); for (const s of core) fanOut(s, first + k * 0.4); ease(group, group.length < 80 ? 60 : 24); };
   let best = 0, least = Infinity;
-  if (group.length < 80) for (let k = 0; k < 8; k++) { put(k); const c = clutter(group); if (c < least - 1) { least = c; best = k; } }
-  put(best);
-  ease(group, group.length < 80 ? 60 : 24);
+  const tilts = group.length < 40 ? 8 : 1;
+  for (let k = 0; k < tilts && least > 0; k++) { put(k); const c = clutter(group); if (c < least - 1) { least = c; best = k; } }
+  if (best < tilts - 1) put(best);
 }
 
 // small moves until every star has its room: apart from each other, off the strands of others, names in free space
@@ -296,7 +296,10 @@ export function growMap(stars, links) {
     const len = strand(a.size, b.size), turns = b.on && piece.length > 1 && piece.length < 40 ? 8 : 1; let best = null, least = Infinity;
     const cost = (x, y, c, s) => {
       let n = 0; const bx = b.x, by = b.y;
-      for (const p of piece) { const dx = p === b ? 0 : p.x - bx, dy = p === b ? 0 : p.y - by; n += 4 * (30 - map.gap(x + dx * c - dy * s, y + dx * s + dy * c, p.room, 30)); if (n > least) return n; }
+      for (const p of piece) {
+        const dx = p === b ? 0 : p.x - bx, dy = p === b ? 0 : p.y - by, gap = map.gap(x + dx * c - dy * s, y + dx * s + dy * c, p.room, 46);
+        n += (46 - gap) * 0.4 + Math.max(0, 10 - gap) * 4; if (n > least) return n;
+      }
       for (const o of near) n += Math.abs(Math.hypot(x - o.x, y - o.y) - len) * 0.5;
       return n + Math.max(0, -map.gap((x + a.x) / 2, (y + a.y) / 2, 12, 0)) + (b.on ? Math.hypot(x - bx, y - by) * 0.03 : 0);
     };
