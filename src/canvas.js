@@ -6,7 +6,7 @@ import { localizeImages } from './image.js';
 import { NS, SIZES, pathD } from './ink.js';
 import * as M from './canvas-model.js';
 
-const ZMIN = 0.08, ZMAX = 4, GRID = 26;
+const ZMIN = 0.08, ZMAX = 4, GRID = 26, SMALLEST = 0.2, BIGGEST = 40; // (text sizes a corner can reach)
 const SHADES = [1, 0.62, 0.36], TEXT_SIZES = [['S', 0.8], ['M', 1], ['L', 1.6], ['XL', 2.6]];
 const PIC = 'application/x-wrayt-canvas';
 
@@ -40,6 +40,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
 
   let name = null, doc = M.empty(), hist = [], future = [], sel = new Set(), cam = { x: 0, y: 0, z: 1 };
   let tool = 'select', penSize = 1, penInto = null, space = false, act = null, typing = null, guides = [], target = null;
+  let hold = null, chase = false; // hold: the edges that stay put while a box follows its words · chase: bring the caret into sight
   let mouse = { x: 0, y: 0 }, saveT = null, saving = null, raf = 0, linkT = 0, camT = 0, moveT = 0;
   const views = new Map(), wires = new Map(); // what's on the page for each item / arrow
 
@@ -66,7 +67,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   async function save() {
     clearTimeout(saveT); saveT = null;
     if (!name) return;
-    pull();
+    pull(); if (raf) paint(); // (the boxes as they are now)
     const n = name, text = M.serialize(doc), mine = saving = Promise.all([ // (starts right now, closing the app doesn't wait; the main process keeps writes to one file in order)
       onSave(n, text).then((wrote) => wrote && flash('Saved'), () => { flash('Couldn’t save, trying again…'); if (name === n && !saveT) saveT = setTimeout(save, 3000); }), saveNotes(), saving]).finally(() => { if (saving === mine) saving = null; });
     return mine;
@@ -113,6 +114,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     (function f(now) { if (name !== n || glide || act) return; const k = Math.min(1, Math.max(0, (now - t0) / 320)), e = 1 - Math.pow(1 - k, 3); look(from.x + (x - from.x) * e, from.y + (y - from.y) * e, from.z + (z - from.z) * e); if (k < 1) requestAnimationFrame(f); })(t0);
   }
   function fit(ids, jump) {
+    // (a text from an older version can still have a box far wider than its words: that would show mostly nothing)
+    const wide = doc.items.filter((i) => i.kind === 'text' && i.w > 640 * i.size && !views.get(i.id)?.editor); if (wide.length) { paint(); for (const i of wide) wake(views.get(i.id)); paint(); }
     const b = ids ? M.bounds(doc.items.filter((i) => ids.has(i.id)), doc.edges.filter((e) => ids.has(e.id))) : M.bounds(doc.items, doc.edges);
     const W = root.clientWidth, H = root.clientHeight; if (!b) return look(W / 2, H / 2, 1);
     const z = clampZ(Math.min(1, (W - 160) / Math.max(1, b[2] - b[0]), (H - 200) / Math.max(1, b[3] - b[1])));
@@ -127,16 +130,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     world.style.transform = `translate(${x}px,${y}px) scale(${z})`; world.style.setProperty('--inv', 1 / z);
     let g = GRID * z; while (g < 18) g *= 2; while (g > 44) g /= 2; // the dots stay about as far apart at every zoom
     root.style.backgroundSize = `${g}px ${g}px`; root.style.backgroundPosition = `${x % g}px ${y % g}px`;
-    const seen = new Set(), byId = new Map();
-    doc.items.forEach((it, i) => {
-      seen.add(it.id); byId.set(it.id, it);
-      let v = views.get(it.id); if (!v || v.kind !== it.kind) { v?.drop(); v = makeView(it); }
-      if (v.item !== it) showItem(v, it);
-      if (v.z !== i) { v.z = i; v.el.style.zIndex = i; }
-      const on = sel.has(it.id); if (v.on !== on) { v.on = on; v.el.classList.toggle('picked', on); }
-      const aim = target === it.id; if (v.aim !== aim) { v.aim = aim; v.el.classList.toggle('aim', aim); }
-    });
-    for (const [id, v] of views) if (!seen.has(id)) v.drop();
+    let byId = showItems(); if (settle()) byId = showItems();
+    for (const [id, v] of views) if (!byId.has(id)) v.drop();
     const live = new Set();
     for (const e of doc.edges) {
       const a = e.from.id ? byId.get(e.from.id) : e.from, b = e.to.id ? byId.get(e.to.id) : e.to; if (!a || !b) continue;
@@ -144,7 +139,20 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     }
     for (const [id, w] of wires) if (!live.has(id)) { w.g.remove(); w.label?.remove(); wires.delete(id); }
     paintOver(); hint.classList.toggle('on', !doc.items.length && !doc.edges.length && !act && !typing);
+    if (chase) { chase = false; follow(); }
     wakeEditors();
+  }
+  function showItems() {
+    const byId = new Map();
+    doc.items.forEach((it, i) => {
+      byId.set(it.id, it);
+      let v = views.get(it.id); if (!v || v.kind !== it.kind) { v?.drop(); v = makeView(it); }
+      if (v.item !== it) showItem(v, it);
+      if (v.z !== i) { v.z = i; v.el.style.zIndex = i; }
+      const on = sel.has(it.id); if (v.on !== on) { v.on = on; v.el.classList.toggle('picked', on); }
+      const aim = target === it.id; if (v.aim !== aim) { v.aim = aim; v.el.classList.toggle('aim', aim); }
+    });
+    return byId;
   }
 
   function makeView(it) {
@@ -156,16 +164,18 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     else {
       el.innerHTML = it.kind === 'note' ? `<div class="cv-note-head"><span></span><button class="cv-note-open" title="Open this note">${icon('open')}</button></div><div class="cv-note-body"><div class="cv-in"></div></div>` : '<div class="cv-in"></div>';
       v.in = el.querySelector('.cv-in');
-      if (it.kind !== 'note') { v.ro = new ResizeObserver(() => measure(v)); v.ro.observe(v.in); }
+      grown.observe(v.in);
     }
-    v.drop = () => { v.ro?.disconnect(); v.editor?.destroy(); el.remove(); views.delete(v.id); };
+    v.drop = () => { if (v.in) grown.unobserve(v.in); v.editor?.destroy(); el.remove(); views.delete(v.id); };
     (it.kind === 'frame' ? framesEl : itemsEl).append(el); views.set(it.id, v);
     return v;
   }
   function showItem(v, it) {
-    const { el } = v, old = v.item; v.item = it;
-    el.style.transform = `translate(${it.x}px,${it.y}px)`;
-    if (!old || old.w !== it.w || old.h !== it.h) { el.style.width = it.w + 'px'; el.style.height = it.h + 'px'; }
+    const { el } = v, old = v.item, s = it.kind === 'note' ? it.size || 1 : 1, other = (...ks) => !old || ks.some((k) => old[k] !== it[k]); v.item = it; // (s: a note window is laid out at size 1 and scaled as a whole)
+    el.style.transform = `translate(${it.x}px,${it.y}px)` + (s === 1 ? '' : ` scale(${s})`);
+    if (other('w', 'h', 'size')) { el.style.width = px(it.w / s); el.style.height = px(it.h / s); if (it.kind === 'note') el.style.setProperty('--k', 1 / s); }
+    if (other('w', 'h', 'size', 'wrap', 'font', 'fit')) v.loose = true;
+    if (it.kind === 'text' ? other('wrap', 'font') : other('w', 'size')) v.room = null;
     if (it.kind === 'frame') { const n = el.firstChild; if (n.textContent !== (it.label || 'Frame') && !n.isContentEditable) n.textContent = it.label || 'Frame'; }
     if (it.kind === 'image' && old?.src !== it.src) v.img.src = /^attachments\//.test(it.src) ? api.imageUrl(it.src) : '';
     if (it.kind === 'ink' && old?.strokes !== it.strokes) { v.svg.setAttribute('viewBox', `0 0 ${it.iw} ${it.ih}`); v.svg.innerHTML = it.strokes.map((s) => `<path stroke-width="${s.w}" d="${pathD(s.pts)}"/>`).join(''); }
@@ -175,8 +185,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     }
     if (it.kind === 'text') {
       const size = +it.size || 1;
-      v.in.style.transform = size === 1 ? '' : `scale(${size})`; v.in.style.width = it.auto ? '' : it.w / size + 'px';
-      el.classList.toggle('auto', !!it.auto); v.in.style.opacity = +it.shade || 1;
+      v.in.style.transform = size === 1 ? '' : `scale(${size})`; v.in.style.opacity = +it.shade || 1;
+      if (it.wrap) v.in.style.setProperty('--wrap', it.wrap + 'px'); else v.in.style.removeProperty('--wrap');
     }
     if (it.kind === 'note') {
       if (v.note !== it.note) { v.note = it.note; el.querySelector('.cv-note-head span').textContent = it.note; v.editor?.destroy(); v.editor = null; }
@@ -185,15 +195,57 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
       v.in.style.fontFamily = fontStack(it.font || 'Inter');
       if (v.editor && !v.dirty && v.md !== (it.md || '')) { v.md = it.md || ''; v.loading = true; loadText(v.editor, v.md); v.loading = false; }
     }
-    if (v.editor && v.kind !== 'note') measure(v);
   }
-  // a text is as high as its words (and as wide, until you give it a width); a shape grows if its words don't fit
-  function measure(v) {
-    const it = item(v.id); if (!it || !v.editor) return;
-    const w0 = v.in.offsetWidth, h0 = v.in.offsetHeight; if (!h0) return;
-    const size = +it.size || 1, w = it.kind === 'text' && it.auto ? Math.ceil(w0 * size * 10) / 10 : it.w, h = it.kind === 'text' ? Math.ceil(h0 * size * 10) / 10 : Math.max(it.h, (it.md || v.dirty) ? h0 + 20 : 0);
-    if (Math.abs(w - it.w) < 0.5 && Math.abs(h - it.h) < 0.5) return;
-    doc = M.patch(doc, v.id, { w, h }); if (act?.base) act.base = M.patch(act.base, v.id, { w, h }); draw();
+  /* A text is always just as big as its words, a note window can be as high as its note, a shape grows if its words don't
+     fit. The words are laid out first, in a room that's wide enough (.cv-in), then measured, and the box goes around them:
+     so the box can never make a line break. Measured once after a change, at size 1: scaling needs no measuring. */
+  const px = (n) => Math.round(n * 100) / 100 + 'px';
+  const loosen = (v) => { v.room = null; v.loose = true; draw(); };
+  function settle() { // true: some boxes changed
+    const boxes = new Map();
+    for (const it of doc.items) {
+      const v = views.get(it.id); if (!v.loose || !v.editor) continue;
+      v.loose = false; v.room ||= roomOf(v, it);
+      const box = v.room[1] && M.hug(it, v.room, hold?.id === it.id ? hold : null); if (box) boxes.set(it.id, box);
+    }
+    if (boxes.size) doc = M.place(doc, boxes);
+    return !!boxes.size;
+  }
+  // what the words take up at size 1, the way their lines break right now → [width, height]
+  const ruler = document.createRange();
+  function roomOf(v, it) {
+    const k = cam.z * (it.kind === 'shape' ? 1 : it.size || 1), box = v.in.getBoundingClientRect(), h = box.height / k; v.seen = [box.width / k, h];
+    if (it.kind === 'note') return [0, h && Math.ceil(h - 0.05) + v.el.firstChild.offsetHeight];
+    if (it.kind === 'shape') return [0, it.md || v.dirty ? h + 20 : 0];
+    let right = v.editor.isEmpty ? box.left + Math.max(24 * k, box.width) : box.left; const put = (r) => { if (r.right > right) right = r.right; };
+    for (const e of v.in.querySelectorAll('br,code,mark,pre,hr,table,.fold,.img-wrap')) for (const r of e.getClientRects()) put(r);
+    const words = document.createTreeWalker(v.in, NodeFilter.SHOW_TEXT);
+    while (words.nextNode()) {
+      ruler.selectNode(words.currentNode); let last = null;
+      // (the space a line breaks at hangs over its end, as a piece of its own: that isn't part of the line)
+      for (const r of ruler.getClientRects()) { if (!last || r.top !== last.top || r.left < last.right - 0.1 * k) put(r); last = r; }
+    }
+    return [(right - box.left) / k, h];
+  }
+  // pictures and fonts that come late, blocks that open: the words take another room than they did
+  const grown = new ResizeObserver((all) => {
+    for (const { target: el, borderBoxSize: [b] } of all) {
+      const v = views.get(el.closest('.cv-item')?.dataset.id); if (!v?.editor) continue;
+      if (!v.seen || Math.abs(v.seen[0] - b.inlineSize) > 0.1 || Math.abs(v.seen[1] - b.blockSize) > 0.1) loosen(v);
+    }
+  });
+  document.fonts.addEventListener('loadingdone', () => { if (name) for (const v of views.values()) if (v.in) loosen(v); });
+  // typing past the edge: the note window scrolls, or the canvas moves along
+  function follow() {
+    if (!typing) return;
+    const { v } = typing, { view } = v.editor, body = v.kind === 'note' && v.in.parentNode, off = (a, b, lo, hi) => (b - a > hi - lo ? (b < lo || a > hi ? a - lo : 0) : a < lo ? a - lo : b > hi ? b - hi : 0);
+    let c = view.coordsAtPos(view.state.selection.head);
+    if (body) {
+      const r = body.getBoundingClientRect(), k = cam.z * (item(typing.id).size || 1), d = off(c.top, c.bottom, r.top + 10 * k, r.bottom - 14 * k);
+      if (d) { body.scrollTop += d / k; c = view.coordsAtPos(view.state.selection.head); }
+    }
+    const dx = off(c.left, c.right, 40, root.clientWidth - 40), dy = off(c.top, c.bottom, 60, root.clientHeight - 90);
+    if (dx || dy) look(cam.x - dx, cam.y - dy);
   }
 
   /* editors: made when an item comes near the window, a few per frame, so a big canvas opens at once */
@@ -216,7 +268,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     v.editor = buildEditor({
       element: v.in, api, flash, noteExists, sketcher, editable: false, placeholder: it.kind === 'text' || note ? 'Write…' : '',
       key: (e) => popups.key(e) || (e.key === 'Escape' && (e.stopPropagation(), stopTyping(), true)),
-      reveal: note ? undefined : () => true,
+      reveal: () => { chase = true; draw(); return true; },
       onUpdate: () => {
         if (v.loading) return;
         v.dirty = true; clearTimeout(saveT); saveT = setTimeout(save, 600);
@@ -227,7 +279,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     });
     v.editor.view.dom.setAttribute('spellcheck', spell());
     loadText(v.editor, v.md); v.loading = false;
-    if (!note) measure(v);
+    v.editor.on('transaction', () => loosen(v)); loosen(v); // (before the next picture on the screen, so a box never lags behind its words)
     return v.editor;
   }
 
@@ -261,7 +313,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
       h += div('cv-sel' + (typing ? ' soft' : ''), ...b);
       if (!typing && (!busyNow || act.kind === 'resize')) {
         const hs = one && one.kind === 'text' ? ['e', 'w'] : one && ['image', 'ink'].includes(one.kind) || !one ? [] : ['n', 'e', 's', 'w'];
-        for (const s of hs) h += s === 'n' || s === 's' ? div('cv-h ns', x0 + 6, (s === 'n' ? y0 : y1) - 5, x1 - 6, (s === 'n' ? y0 : y1) + 5, ` data-h="${s}"`) : div('cv-h ew', (s === 'w' ? x0 : x1) - 5, y0 + 6, (s === 'w' ? x0 : x1) + 5, y1 - 6, ` data-h="${s}"`);
+        const out = x1 - x0 < 30 ? 5 : 0; // (a single letter: beside it, so you can still grab the letter)
+        for (const s of hs) h += s === 'n' || s === 's' ? div('cv-h ns', x0 + 6, (s === 'n' ? y0 : y1) - 5, x1 - 6, (s === 'n' ? y0 : y1) + 5, ` data-h="${s}"`) : div('cv-h ew', (s === 'w' ? x0 - out : x1 + out) - 5, y0 + 6, (s === 'w' ? x0 - out : x1 + out) + 5, y1 - 6, ` data-h="${s}"`);
         for (const s of ['nw', 'ne', 'se', 'sw']) { const x = s.includes('w') ? x0 : x1, y = s.includes('n') ? y0 : y1; h += div('cv-h dot ' + (s === 'nw' || s === 'se' ? 'nwse' : 'nesw'), x - 4, y - 4, x + 4, y + 4, ` data-h="${s}"`); }
       }
       if (one && !typing && !act && one.kind !== 'frame' && tool === 'select') for (const [s, x, y] of [['top', (x0 + x1) / 2, y0 - 20], ['right', x1 + 20, (y0 + y1) / 2], ['bottom', (x0 + x1) / 2, y1 + 20], ['left', x0 - 20, (y0 + y1) / 2]]) h += div('cv-link', x - 9, y - 9, x + 9, y + 9, ` data-link="${s}" title="Drag for an arrow · click for the next thought"`);
@@ -281,7 +334,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     const b = (o, k, title, on) => `<button data-o="${o}" title="${title}" class="${on ? 'on' : ''}">${ICON[k] ? icon(k) : k}</button>`, sep = '<span class="sep"></span>', parts = [];
     const all = [...its, ...eds], is = (k) => all.every((i) => i.kind === k), same = (f) => (new Set(all.map(f)).size === 1 ? f(all[0]) : undefined);
     const shades = () => { const s = same((i) => +i.shade || 1); return SHADES.map((v, i) => b(`shade:${v}`, `<i class="shade" style="opacity:${v}"></i>`, ['White', 'Grey', 'Dark grey'][i], s === v)).join(''); };
-    if (its.length && !eds.length && is('text')) { const s = same((i) => i.size); parts.push(TEXT_SIZES.map(([n, v]) => b(`size:${v}`, n, `Text size ${n}`, s === v)).join(''), shades()); }
+    if (its.length && !eds.length && its.every((i) => i.kind === 'text' || i.kind === 'note')) { const s = same((i) => Math.round((i.size || 1) * 1000) / 1000); parts.push(TEXT_SIZES.map(([n, v]) => b(`size:${v}`, n, `Text size ${n}`, s === v)).join('')); if (is('text')) parts.push(shades()); }
     if (its.length && !eds.length && is('shape')) {
       const f = same((i) => i.fill), l = same((i) => +i.line || 0), d = same((i) => !!i.dash);
       parts.push(['none', 'soft', 'white'].map((v, i) => b(`fill:${v}`, v, ['No fill', 'Soft fill', 'White'][i], f === v)).join(''), b('line:0', 'line0', 'No outline', l === 0) + b('line:1.5', 'thin', 'Thin outline', l === 1.5) + b('line:3', 'thick', 'Thick outline', l === 3) + b(`dash:${d ? '' : 1}`, 'dash', 'Dashed', d), shades());
@@ -304,10 +357,11 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     const [k, v] = o.split(':'), its = picked();
     if (k === 'align') return edit(M.place(doc, M.align(its, v)));
     if (k === 'spread') return edit(M.place(doc, M.spread(its, v)));
+    if (k === 'size') return edit(M.place(doc, new Map(its.map((i) => [i.id, M.scaled(i, +v / (i.size || 1))]))));
     if (k === 'front' || k === 'back') return edit(M.toEnd(doc, sel, k === 'front'));
     if (k === 'frame') return frameAround();
     const val = k === 'dash' || k === 'curve' ? !!v : k === 'fill' || k === 'head' ? v : +v; let next = doc;
-    for (const id of sel) next = M.patch(next, id, k === 'size' && item(id) ? { size: val, ...(item(id).auto ? {} : { w: (item(id).w / item(id).size) * val }) } : { [k]: val });
+    for (const id of sel) next = M.patch(next, id, { [k]: val });
     edit(next);
   }
   function frameAround() {
@@ -345,7 +399,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     if (it.kind !== 'note' && (isNew || was?.md !== it.md || was?.font !== it.font)) commit(before); else changed();
   }
   function newText(x, y, { w, before = doc, link, side } = {}) {
-    const it = { id: M.newId(), kind: 'text', x, y, w: w || 60, h: 30, size: 1, md: '', ...(w ? {} : { auto: true }) };
+    const it = { id: M.newId(), kind: 'text', x, y, w: 60, h: 30, size: 1, md: '', ...(w ? { wrap: Math.round(w) } : {}) };
     if (!w && !link) it.y -= 15; // the line you write sits where you clicked
     if (side === 'left') it.x -= 60; if (side === 'left' || side === 'right') it.y -= 15; if (side === 'top') it.y -= 30; if (side === 'top' || side === 'bottom') it.x -= 30;
     doc = M.add(doc, { items: [it], edges: link ? [{ id: M.newId(), from: { id: link }, to: { id: it.id }, curve: true, line: 1.5, head: 'end' }] : [] });
@@ -399,7 +453,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   // (PointerEvents don't stop the browser from moving the focus or selecting text; this does)
   root.addEventListener('mousedown', (e) => { if (!e.target.closest('.cv-ui, [contenteditable="plaintext-only"], .sk-space') && !(typing && typing.v.el.contains(e.target))) e.preventDefault(); });
   root.addEventListener('pointermove', (e) => { mouse = { x: e.clientX, y: e.clientY }; if (act && e.pointerId === act.pointer) { act.move?.(e); draw(); } });
-  const lift = (e, cancel) => { if (!act || e.pointerId !== act.pointer) return; const a = act; act = null; guides = []; target = null; if (cancel) doc = a.base; else a.up?.(e); cursor(); draw(); };
+  const lift = (e, cancel) => { if (!act || e.pointerId !== act.pointer) return; if (hold && raf) paint(); const a = act; act = hold = null; guides = []; target = null; if (cancel) doc = a.base; else a.up?.(e); cursor(); draw(); };
   root.addEventListener('pointerup', (e) => lift(e)); root.addEventListener('pointercancel', (e) => lift(e, true));
   function drop() { if (act) { try { root.releasePointerCapture(act.pointer); } catch {} lift({ pointerId: act.pointer }, true); penEl.innerHTML = ''; } } // Esc in the middle of something: back to how it was
 
@@ -433,15 +487,31 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     }, up: () => commit(p.base) };
   }
   function resizeDown(p, h) {
-    const its = picked(), b0 = M.bounds(its), one = its.length === 1 ? its[0] : null, rest = others(sel), pointer = null;
-    const keep = !one || ['text', 'image', 'ink'].includes(one.kind), min = one?.kind === 'note' ? [180, 90] : one?.kind === 'text' ? [24, 10] : [12, 12];
-    act = { ...p, kind: 'resize', pointer, move: (ev) => {
+    const its = picked(), b0 = M.bounds(its), one = its.length === 1 ? its[0] : null, rest = others(sel), text = one?.kind === 'text', words = text || one?.kind === 'note', s = one?.size || 1;
+    const side = h.length === 1, keep = !one || words || ['image', 'ink'].includes(one.kind), small = Math.min(1, SMALLEST / s), min = words && !side ? [one.w * small, one.h * small] : text ? [12 * s, 1] : words ? [180 * s, 90 * s] : [12, 12];
+    let pulled = false; if (one) hold = holdOf(one, h);
+    act = { ...p, kind: 'resize', move: (ev) => {
+      if (!pulled && Math.hypot(ev.clientX - p.sx, ev.clientY - p.sy) < 3) return; pulled = true; // (a double-click isn't a pull)
       const dx = (ev.clientX - p.sx) / cam.z, dy = (ev.clientY - p.sy) / cam.z; guides = [];
-      const snap = ev.ctrlKey || (keep && h.length === 2) || ev.shiftKey ? undefined : (axis, v) => { const s = M.snapTo(b0, [v], axis, rest, SNAP / cam.z); guides.push(...s.guides); return v + s.d; };
-      const b = M.resize(b0, h, dx, dy, { ratio: (keep || ev.shiftKey) && h.length === 2, minW: min[0], minH: min[1], ...(snap ? { snap } : {}) }), box = { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] };
-      if (one && one.kind === 'text' && h.length === 1) doc = M.patch(p.base, one.id, { x: box.x, w: box.w, auto: undefined });
-      else doc = M.place(p.base, one && one.kind !== 'text' ? new Map([[one.id, box]]) : M.fitInto(its, b0, b));
-    }, up: () => commit(p.base) };
+      const snap = ev.ctrlKey || (keep && !side) || ev.shiftKey || text ? undefined : (axis, v) => { const s = M.snapTo(b0, [v], axis, rest, SNAP / cam.z); guides.push(...s.guides); return v + s.d; };
+      const b = M.resize(b0, h, dx, dy, { ratio: (keep || ev.shiftKey) && !side, minW: min[0], minH: min[1], ...(words ? { most: Math.max(1, BIGGEST / s) } : {}), ...(snap ? { snap } : {}) }), box = { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] };
+      if (text && side) doc = M.patch(p.base, one.id, { wrap: Math.round((box.w / s) * 10) / 10 }); // where its lines break; the box goes around them
+      else if (one && (side || !words)) doc = M.place(p.base, new Map([[one.id, { ...box, ...('ns'.includes(h) && words ? { fit: undefined } : {}) }]]));
+      else doc = M.place(p.base, M.fitInto(its, b0, b));
+    }, up: () => { if (!pulled) return; if (text && side) dropWrap(one.id); commit(p.base); } };
+  }
+  const holdOf = (it, h) => ({ id: it.id, ...(h.includes('w') ? { x: it.x + it.w } : {}), ...(h.includes('n') ? { y: it.y + it.h } : {}) }); // the opposite side stays where it is
+  // a wrap that breaks no line has nothing to say: without it, what you write next has the usual room again
+  function dropWrap(id) {
+    const v = views.get(id), it = item(id), was = v?.room; if (!was || !it.wrap) return;
+    v.in.style.removeProperty('--wrap'); const free = roomOf(v, it);
+    if (was.every((n, i) => Math.abs(n - free[i]) < 0.05)) doc = M.patch(doc, id, { wrap: undefined }); else v.in.style.setProperty('--wrap', it.wrap + 'px');
+  }
+  // double-click on a side of a text: as wide as its words again · on the top or bottom of a note window: as high as the note
+  function letGo(it, h) {
+    const before = doc; hold = holdOf(it, h);
+    doc = M.patch(doc, it.id, it.kind === 'text' ? { wrap: undefined } : { fit: true }); paint(); hold = null;
+    commit(before);
   }
   function boxDown(p, kind) {
     const id = M.newId(), make = (x, y, w, h) => (kind === 'frame' ? { id, kind, x, y, w, h, label: frameName() } : { id, kind: 'shape', shape: kind, fill: 'none', line: 1.5, md: '', x, y, w, h });
@@ -503,6 +573,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     if (t.closest('.cv-ui, .sk-space, [contenteditable="plaintext-only"]') || typing?.v.el.contains(t) || tool !== 'select' || e.shiftKey) return;
     if (t.dataset.link || t.dataset.end) return;
     clearTimeout(linkT);
+    const h = t.dataset.h, one = h && sel.size === 1 && item([...sel][0]);
+    if (one) return h.length === 1 && (one.kind === 'text' ? one.wrap : one.kind === 'note' && 'ns'.includes(h) && !one.fit) ? letGo(one, h) : enter(one.id, e.clientX, e.clientY);
     const [x, y] = at(e.clientX, e.clientY), label = t.closest('.cv-frame-name'); if (label) return nameFrame(label.parentNode.dataset.id);
     const id = M.itemAt(doc, x, y, { r: near(), sel }); if (id) return enter(id, e.clientX, e.clientY);
     const eg = t.closest('[data-edge]'); if (eg) return nameEdge(eg.dataset.edge);
@@ -518,7 +590,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     const unit = e.deltaMode === 1 ? 32 : 1, dy = e.deltaY * unit, dx = e.deltaX * unit;
     if (e.ctrlKey) { e.preventDefault(); const z = clampZ((glide?.z || cam.z) * Math.exp(-Math.max(-160, Math.min(160, dy)) * (Math.abs(dy) < 40 ? 0.01 : 0.0022))); glide = { dx: 0, dy: 0, ...glide, z, x: e.clientX, y: e.clientY }; return go(); }
     const body = e.target.closest('.cv-note-body'), own = body && (body.closest('.picked') || body.closest('.typing')); // a picked note window scrolls itself
-    if (own && !e.shiftKey && body.scrollHeight > body.clientHeight + 1) { if (!typing) { e.preventDefault(); body.scrollTop += dy; } return; }
+    if (own && !e.shiftKey && body.scrollHeight > body.clientHeight + 1) { const k = cam.z * (item(body.closest('.cv-item').dataset.id).size || 1); if (!typing || k > 1) { e.preventDefault(); body.scrollTop += dy / Math.max(1, k); } return; } // (a big one doesn't rush past)
     e.preventDefault();
     const [mx, my] = e.shiftKey && !dx ? [dy, 0] : [dx, dy];
     if (Math.abs(mx) + Math.abs(my) < 40 && !glide) return look(cam.x - mx, cam.y - my);
@@ -544,8 +616,9 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
 
   /* ---------- bringing things in ---------- */
   function addNote(n, x, y) {
-    if (x === undefined) [x, y] = mid(); const w = 420, h = 340, id = M.newId();
-    edit(M.add(doc, { items: [{ id, kind: 'note', note: n, x: x - w / 2, y: y - h / 2, w, h }] }), [id]); setTool('select');
+    if (x === undefined) [x, y] = mid(); const w = 420, id = M.newId(), before = doc;
+    doc = M.add(doc, { items: [{ id, kind: 'note', note: n, x: x - w / 2, y, w, h: 120, fit: true }] }); sel = new Set([id]); paint(); wake(views.get(id)); paint(); // (now it's as high as the note)
+    doc = M.patch(doc, id, { y: y - item(id).h / 2 }); commit(before); setTool('select');
   }
   async function addImages(files, x, y) {
     if (x === undefined) [x, y] = mid(); const n = name, made = [];
@@ -658,7 +731,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
 
   /* ---------- on paper: everything on it, on one page ---------- */
   async function print(run) {
-    await flush(); wakeEditors(Infinity); const b = M.bounds(doc.items, doc.edges); if (!b) { flash('Nothing on this canvas yet'); return null; }
+    await flush(); wakeEditors(Infinity); paint(); const b = M.bounds(doc.items, doc.edges); if (!b) { flash('Nothing on this canvas yet'); return null; }
     const pad = 48, z = Math.min(1, 3900 / (b[2] - b[0] + pad * 2), 18900 / (b[3] - b[1] + pad * 2)), was = cam, w = Math.max(300, Math.ceil((b[2] - b[0] + pad * 2) * z)), h = Math.max(300, Math.ceil((b[3] - b[1] + pad * 2) * z));
     sel = new Set(); cam = { x: (pad - b[0]) * z, y: (pad - b[1]) * z, z }; paint();
     await Promise.all([...root.querySelectorAll('img')].map((i) => i.decode().catch(() => {}))); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

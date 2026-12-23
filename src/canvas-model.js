@@ -1,15 +1,16 @@
 // A canvas as plain data, and the maths on it. Nothing here touches the page.
 // { items: [{ id, kind, x, y, w, h, … }], edges: [{ id, from, to, … }] }, back to front. Never changed in place:
 // every edit makes new objects, so undo only has to keep the old ones.
-//   text   md, auto (as wide as its text), size (1 = normal), font, shade
+//   text   md, size (1 = normal), wrap (the width, at size 1, where its lines break; none = the usual 620), font, shade.
+//          Its w and h are always just the room its words take
 //   shape  shape: rect | ellipse, fill: none | soft | white, line: 0 | 1.5 | 3, dash, shade, md
-//   note   note (its name)     image  src     ink  strokes, iw, ih (their own size)     frame  label
+//   note   note (its name), size, fit (as high as what's written in it)     image  src     ink  strokes, iw, ih (their own size)     frame  label
 //   edge   from/to: { id } on an item, or { x, y } loose · curve, line, dash, shade, head: none | end | both, label
 // The file is JSON Canvas (jsoncanvas.org), an open format other apps read too; what it has no word for goes under "wrayt".
 import { boundsOf, touches } from './ink.js';
 
 export const empty = () => ({ items: [], edges: [] });
-const r1 = (n) => Math.round(n * 10) / 10;
+const r1 = (n) => Math.round(n * 10) / 10, r4 = (n) => Math.round(n * 1e4) / 1e4;
 export const newId = () => Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10);
 
 /* ---------- the file ---------- */
@@ -17,6 +18,8 @@ const KNOWN = new Set(['id', 'type', 'x', 'y', 'width', 'height', 'text', 'file'
 const num = (v, d) => (Number.isFinite(+v) ? +v : d);
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== false));
 
+const sizeIn = (x) => (num(x.size, 0) > 0 ? +x.size : undefined), sizeOut = (it) => (r4(it.size || 1) === 1 ? undefined : r4(it.size));
+const extra = (o) => { const x = clean(o); return Object.keys(x).length ? { wrayt: x } : {}; };
 // pen strokes from a file: numbers only
 const penOnly = (a) => (Array.isArray(a) ? a : []).map((s) => ({ w: num(s?.w, 2.8), pts: (Array.isArray(s?.pts) ? s.pts : []).filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) })).filter((s) => s.pts.length);
 
@@ -30,11 +33,14 @@ export function parse(text) {
     const it = { id: String(n.id), x: num(n.x, 0), y: num(n.y, 0), w: Math.max(1, num(n.width, 200)), h: Math.max(1, num(n.height, 60)), ...(Object.keys(more).length ? { more } : {}) };
     ids.add(it.id);
     if (n.type === 'group') items.push({ ...it, kind: 'frame', label: n.label || '' });
-    else if (n.type === 'file' && /\.md$/i.test(n.file || '')) items.push({ ...it, kind: 'note', note: n.file.split('/').pop().slice(0, -3) });
+    else if (n.type === 'file' && /\.md$/i.test(n.file || '')) items.push(clean({ ...it, kind: 'note', note: n.file.split('/').pop().slice(0, -3), size: sizeIn(x), fit: x.fit }));
     else if (n.type === 'file') items.push({ ...it, kind: 'image', src: n.file || '' });
     else if (x.kind === 'ink') items.push({ ...it, kind: 'ink', strokes: penOnly(x.strokes), iw: num(x.iw, it.w) || it.w, ih: num(x.ih, it.h) || it.h });
     else if (x.kind === 'shape') items.push(clean({ ...it, ...x, md: n.text || '' }));
-    else items.push(clean({ ...it, size: x.size || 1, auto: x.auto, font: x.font, shade: x.shade, kind: 'text', md: n.type === 'link' ? n.url || '' : n.text || '' }));
+    else { // (before 0.5.10, and in other apps, a text that isn't "auto" is a box of that width: its lines go on breaking there)
+      const size = sizeIn(x) || 1, wrap = num(x.wrap, 0) > 0 ? +x.wrap : x.auto ? undefined : Math.ceil((it.w / size) * 10) / 10;
+      items.push(clean({ ...it, size, wrap, font: x.font, shade: x.shade, kind: 'text', md: n.type === 'link' ? n.url || '' : n.text || '' }));
+    }
   }
   const end = (v) => (v && ids.has(String(v.id)) ? { id: String(v.id) } : v && Number.isFinite(v.x) ? { x: v.x, y: v.y } : null);
   const edges = [];
@@ -52,12 +58,11 @@ export function serialize({ items, edges }) {
   const nodes = items.map((it) => {
     const o = { ...it.more, id: it.id, type: 'text', x: r1(it.x), y: r1(it.y), width: r1(it.w), height: r1(it.h) };
     if (it.kind === 'frame') return { ...o, type: 'group', label: it.label || '' };
-    if (it.kind === 'note') return { ...o, type: 'file', file: it.note + '.md' };
+    if (it.kind === 'note') return { ...o, type: 'file', file: it.note + '.md', ...extra({ size: sizeOut(it), fit: it.fit }) };
     if (it.kind === 'image') return { ...o, type: 'file', file: it.src };
     if (it.kind === 'ink') return { ...o, text: '', wrayt: { kind: 'ink', iw: it.iw, ih: it.ih, strokes: it.strokes } };
     if (it.kind === 'shape') return { ...o, text: it.md || '', wrayt: clean({ kind: 'shape', shape: it.shape, fill: it.fill, line: it.line, dash: it.dash, shade: it.shade }) };
-    const x = clean({ size: it.size === 1 ? undefined : it.size, auto: it.auto, font: it.font, shade: it.shade });
-    return { ...o, text: it.md || '', ...(Object.keys(x).length ? { wrayt: x } : {}) };
+    return { ...o, text: it.md || '', ...extra({ size: sizeOut(it), auto: !it.wrap, wrap: it.wrap, font: it.font, shade: it.shade }) }; // (auto: so 0.5.9 opens it well too)
   });
   const out = { nodes, edges: [] }, lines = [], byId = new Map(items.map((i) => [i.id, i]));
   for (const e of edges) {
@@ -167,22 +172,33 @@ export function clone(part, dx, dy) {
 export const add = (doc, part) => ({ items: [...doc.items, ...(part.items || [])], edges: [...doc.edges, ...(part.edges || [])] });
 
 /* ---------- resizing ---------- */
-// drag handle h ('n', 'se'…) by dx, dy → the new box. ratio: keep the shape · snap(axis, value) may pull an edge to a line
-export function resize([x0, y0, x1, y1], h, dx, dy, { ratio = false, minW = 20, minH = 20, snap = (_, v) => v } = {}) {
+// drag handle h ('n', 'se'…) by dx, dy → the new box. ratio: keep the shape, at most `most` times as big · snap(axis, value) may pull an edge to a line
+export function resize([x0, y0, x1, y1], h, dx, dy, { ratio = false, most = Infinity, minW = 20, minH = 20, snap = (_, v) => v } = {}) {
   const w = x1 - x0, hh = y1 - y0;
   if (ratio && h.length === 2) {
     const kx = (w + (h.includes('w') ? -dx : dx)) / w, ky = (hh + (h.includes('n') ? -dy : dy)) / hh;
-    const k = Math.max(minW / w, minH / hh, Math.abs(kx - 1) > Math.abs(ky - 1) ? kx : ky);
+    const k = Math.min(most, Math.max(minW / w, minH / hh, Math.abs(kx - 1) > Math.abs(ky - 1) ? kx : ky));
     return [h.includes('w') ? x1 - w * k : x0, h.includes('n') ? y1 - hh * k : y0, h.includes('w') ? x1 : x0 + w * k, h.includes('n') ? y1 : y0 + hh * k];
   }
   if (h.includes('e')) x1 = Math.max(x0 + minW, snap('x', x1 + dx)); if (h.includes('w')) x0 = Math.min(x1 - minW, snap('x', x0 + dx));
   if (h.includes('s')) y1 = Math.max(y0 + minH, snap('y', y1 + dy)); if (h.includes('n')) y0 = Math.min(y1 - minH, snap('y', y0 + dy));
   return [x0, y0, x1, y1];
 }
+// k times as big; a text and a note window with everything in them: the same lines, larger
+export const scaled = (i, k) => ({ w: i.w * k, h: i.h * k, ...(i.kind === 'text' || i.kind === 'note' ? { size: (i.size || 1) * k } : {}) });
+// the box of something with words in it, now that these take w × h (at size 1, and all of the window for a note) → what
+// changes, or null. hold: { x, y } the right and the bottom edge, when these have to stay where they are
+export const NOTE_MAX = 720; // a window that fits its note stops growing here (at size 1) and scrolls
+export function hug(it, [w, h], hold) {
+  const s = it.size || 1, up = (n) => Math.ceil(n * 10 - 0.01) / 10;
+  const box = it.kind === 'text' ? { w: up(w * s), h: up(h * s) } : it.kind === 'note' ? (it.fit ? { h: Math.min(NOTE_MAX, h) * s } : {}) : { h: Math.max(it.h, h) };
+  if (hold?.x !== undefined) box.x = hold.x - (box.w ?? it.w); if (hold?.y !== undefined) box.y = hold.y - (box.h ?? it.h);
+  return Object.keys(box).some((k) => Math.abs(box[k] - it[k]) > 0.01) ? box : null;
+}
 // one box becomes another: put everything in it at the same place, scaled along
 export function fitInto(items, a, b) {
   const k = (b[2] - b[0]) / (a[2] - a[0]);
-  return new Map(items.map((i) => [i.id, { x: b[0] + (i.x - a[0]) * k, y: b[1] + (i.y - a[1]) * k, w: i.w * k, h: i.h * k, ...(i.kind === 'text' ? { size: Math.round(i.size * k * 1000) / 1000 } : {}) }]));
+  return new Map(items.map((i) => [i.id, { x: b[0] + (i.x - a[0]) * k, y: b[1] + (i.y - a[1]) * k, ...scaled(i, k) }]));
 }
 
 /* ---------- snapping ---------- */
