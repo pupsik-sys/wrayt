@@ -1,0 +1,43 @@
+/* the vault in Google Drive, OneDrive … (cloud.js) */
+.cloud-say{position:fixed;right:20px;bottom:36px;z-index:75;max-width:340px;font-size:12px;line-height:1.55;color:rgba(255,255,255,.6);text-align:right;text-shadow:0 0 12px #000,0 0 4px #000;
+  opacity:0;transform:translateY(4px);transition:opacity .25s ease-out,transform .25s ease-out;pointer-events:none}
+.cloud-say.show{opacity:1;transform:none}
+
+/* waiting for the drive */
+#waiting .logo{animation:cloud-breathe 3.2s ease-in-out infinite}
+@keyframes cloud-breathe{50%{opacity:.45}}
+#waiting p{margin-bottom:12px}
+#waiting p:empty{display:none}
+#waitPath{font-size:12px;overflow-wrap:anywhere}
+#waitOther{margin-top:12px}
+
+/* its row in the settings */
+#cloudRow .set-sub{white-space:normal;line-height:1.45}
+#cloudRow .set-btn{flex:none}
+
+/* moving it there */
+.cloud-ask{position:fixed;inset:0;z-index:65;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);opacity:0;transition:opacity .18s ease-out}
+.cloud-ask>div{width:min(420px,88vw);padding:26px 26px 20px;border-radius:22px;user-select:none;transform:scale(.98);transition:transform .18s ease-out}
+.cloud-ask.show{opacity:1}
+.cloud-ask.show>div{transform:none}
+.cloud-ask h2{font:600 16px Inter;color:#fff;overflow-wrap:anywhere}
+.cloud-ask p{margin-top:10px;font-size:13px;line-height:1.65;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cloud-pick:not(:empty){display:flex;flex-direction:column;gap:6px;margin-top:16px}
+.cloud-pick button{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:none;color:rgba(255,255,255,.6);font:500 13px Inter;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.cloud-pick button:hover{background:rgba(255,255,255,.05)}
+.cloud-pick button[aria-pressed="true"]{border-color:rgba(255,255,255,.5);color:#fff}
+.cloud-pick span{color:var(--muted);font-weight:400}
+.cloud-bar{height:2px;margin-top:20px;border-radius:2px;background:rgba(255,255,255,.12);overflow:hidden;display:none}
+.cloud-bar i{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:0 50%;transition:transform .2s ease-out}
+.cloud-ask[data-state="copy"] .cloud-bar{display:block}
+.cloud-act{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:20px;min-height:32px}
+.cloud-act .main{background:#fff;border-color:#fff;color:#000}
+.cloud-act .main:hover{background:rgba(255,255,255,.85)}
+.cloud-ask button:focus-visible{outline:2px solid rgba(255,255,255,.6);outline-offset:2px}
+.cloud-back{max-width:min(620px,90vw);line-height:1.5}
+
+@media (prefers-reduced-motion:reduce){
+  .cloud-say,.cloud-ask,.cloud-ask>div,.cloud-bar i{transition:none}
+  #waiting .logo{animation:none}
+}
+@media print{.cloud-say,.cloud-ask,#waiting{display:none!important}}

@@ -1,7 +1,11 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell, session, clipboard, nativeImage, ClipboardItem } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
+const os = require('os');
 const { pathToFileURL } = require('url');
+const { createFiles, there, sameDir } = require('./files');
+const cloud = require('./cloud');
+process.env.UV_THREADPOOL_SIZE ||= '16'; // a drive that hangs keeps a few of these busy: the rest must still be able to save
 
 // every IPC call must come from our own page (main frame, loaded from the app's files)
 const ownPage = (e) => (e.senderFrame?.url || '').startsWith('file://') && e.senderFrame === e.sender.mainFrame;
@@ -33,22 +37,14 @@ let vault = null;
 async function readJSON(file, fallback) {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return fallback; }
 }
-// Safe saving: one write at a time per file, and each one goes to a temporary file first that then
-// replaces the real one. Two saves at once (or a crash in the middle) can never leave a file half-written.
-// pending = writes still running, so quitting waits for them.
-const queues = new Map(), pending = new Set();
-function writeSafe(file, data) {
-  const next = (queues.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
-    const tmp = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, data);
-    try { await fs.rename(tmp, file); }
-    catch { await fs.writeFile(file, data); await fs.unlink(tmp).catch(() => {}); } // file locked (sync tools, antivirus): write in place
-  });
-  queues.set(file, next); pending.add(next);
-  next.catch(() => {}).finally(() => { pending.delete(next); if (queues.get(file) === next) queues.delete(file); });
-  return next;
-}
-const writeJSON = (file, data) => writeSafe(file, JSON.stringify(data, null, 2));
+// Safe saving, and everything about a vault that other computers change too: see files.js
+const files = createFiles({
+  rescueDir: () => path.join(app.getPath('userData'), 'rescue'),
+  synced: (file) => !!vaultCloud && !!vault && cloud.within(vault, file),
+  tell: (e) => BrowserWindow.getAllWindows()[0]?.webContents.send('vault:event', e),
+  trashItem: (file) => shell.trashItem(file),
+});
+const writeJSON = (file, data) => files.write(file, JSON.stringify(data, null, 2));
 
 // keep every path inside the vault
 function inVault(name) {
@@ -69,23 +65,71 @@ function noteName(n) {
 const MAX_NOTE = 20 * 1024 * 1024, MAX_CANVAS = 80 * 1024 * 1024, MAX_IMG = 50 * 1024 * 1024;
 const settingsFile = () => path.join(vault, '.simpl', 'settings.json');
 
-async function setVault(dir) {
-  vault = dir;
-  await fs.mkdir(path.join(dir, '.simpl'), { recursive: true });
-  const cfg = await readJSON(configFile(), {});
-  // vaults you've opened, newest first, so you can switch between them from the sidebar
-  const vaults = [dir, ...(cfg.vaults || []).filter((v) => v !== dir)].slice(0, 10);
-  await writeJSON(configFile(), { ...cfg, vault: dir, vaults });
+// a folder in the vault. Never makes the vault itself: if that isn't there, its drive is away, and an empty new one
+// in its place would look like all notes are gone
+async function subdir(...names) {
+  let dir = vault;
+  for (const n of names) { dir = path.join(dir, n); await fs.mkdir(dir).catch((e) => { if (e.code !== 'EEXIST') throw e; }); }
   return dir;
 }
 
+/* ---------- Google Drive, OneDrive … ---------- */
+let vaultCloud = null; // { kind, label, rel: where in the synced folder } while the open vault lies in one
+let found = [];        // the synced folders on this computer, as last seen
+const findClouds = async (ms) => (found = await finder(ms));
+const cloudOf = (dir) => { const c = found.find((f) => cloud.within(f.root, dir)); return c ? { kind: c.kind, label: c.label, rel: path.relative(c.dir, dir) } : null; };
+
+// a value from the registry, read-only
+const reg = (key) => new Promise((done) => {
+  if (process.platform !== 'win32') return done('');
+  require('child_process').execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), ['query', key], { windowsHide: true, timeout: 2000 }, (_, out) => done(out || ''));
+});
+// the folder Google Drive mirrors to, from its own list. Only a copy of that list is opened, never the real one
+async function driveMirrors() {
+  const from = path.join(process.env.LOCALAPPDATA || '', 'Google', 'DriveFS'), db = 'root_preference_sqlite.db';
+  if (!process.env.LOCALAPPDATA || !(await there(path.join(from, db)))) return [];
+  const tmp = await fs.mkdtemp(path.join(app.getPath('temp'), 'wrayt-'));
+  try {
+    for (const f of [db, db + '-wal']) await fs.copyFile(path.join(from, f), path.join(tmp, f)).catch(() => {});
+    const { DatabaseSync } = require('node:sqlite'), d = new DatabaseSync(path.join(tmp, db));
+    try { return d.prepare('SELECT last_seen_absolute_path AS p FROM roots WHERE is_my_drive = 1').all().map((r) => r.p.replace(/^\\\\\?\\/, '')).filter((p) => path.isAbsolute(p)); } finally { d.close(); }
+  } catch { return []; } finally { fs.rm(tmp, { recursive: true, force: true }).catch(() => {}); }
+}
+const readLink = (p) => { try { return shell.readShortcutLink(p).target; } catch { return null; } };
+const finder = cloud.createFinder(!app.isPackaged && process.env.SIMPL_CLOUD ? pretendComputer(process.env.SIMPL_CLOUD) : {
+  fs, env: process.env, home: os.homedir(), reg, mirrors: driveMirrors,
+  drives: process.platform === 'win32' ? [...'DEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => l + ':\\') : [], readLink,
+});
+// dev-only test hook: a folder that plays this computer (home/, drives/G/, local/ = %LOCALAPPDATA%)
+function pretendComputer(root) {
+  const sub = (p) => path.join(root, p), drives = () => { try { return require('fs').readdirSync(sub('drives')).map((d) => path.join(sub('drives'), d)); } catch { return []; } };
+  return { fs, readLink, home: sub('home'), reg: async () => '', env: { LOCALAPPDATA: sub('local'), OneDrive: sub('home/OneDrive') }, get drives() { return drives(); } };
+}
+
+async function setVault(dir, from) {
+  if (cloud.isPart(dir)) throw new Error('Not a complete vault');
+  await fs.mkdir(path.join(dir, '.simpl')).catch((e) => { if (e.code !== 'EEXIST') throw e; });
+  const cfg = await readJSON(configFile(), {});
+  // is it in a synced folder? A vault we know answers from last time, and is looked at again in a moment
+  const look = findClouds(), known = cfg.clouds?.[dir];
+  if (!known) await look;
+  const c = known || cloudOf(dir);
+  vault = dir; vaultCloud = c; files.use(dir); movedFrom = from || null;
+  // vaults you've opened, newest first, so you can switch between them from the sidebar
+  const vaults = [dir, ...(cfg.vaults || []).filter((v) => v !== dir && v !== from)].slice(0, 10);
+  const clouds = Object.fromEntries(Object.entries({ ...cfg.clouds, ...(c ? { [dir]: c } : {}) }).filter(([v]) => vaults.includes(v)));
+  await writeJSON(configFile(), { ...cfg, vault: dir, vaults, clouds });
+  return dir;
+}
+let movedFrom = null; // where this vault was before its drive got another letter
+
 ipcMain.handle('vault:recent', async () => {
   const cfg = await readJSON(configFile(), {});
-  const list = cfg.vaults || (cfg.vault ? [cfg.vault] : []);
-  const out = [];
-  for (const v of list) { try { await fs.access(v); out.push(v); } catch {} }
-  return out;
+  const list = cfg.vaults || (cfg.vault ? [cfg.vault] : []), here = await Promise.all(list.map((v) => there(v)));
+  return list.filter((_, i) => here[i]);
 });
+// which of them are in Google Drive, OneDrive …: { path: 'Google Drive' }
+ipcMain.handle('vault:clouds', async () => Object.fromEntries(Object.entries((await readJSON(configFile(), {})).clouds || {}).map(([v, c]) => [v, c.label])));
 // only a vault you've opened before (picked yourself in the folder dialog) can be switched to
 ipcMain.handle('vault:switch', async (_, dir) => {
   const cfg = await readJSON(configFile(), {});
@@ -94,11 +138,70 @@ ipcMain.handle('vault:switch', async (_, dir) => {
   return setVault(dir);
 });
 
+// the open vault, or null while its folder can't be found
 ipcMain.handle('vault:current', async () => {
-  const cfg = await readJSON(configFile(), {});
-  if (cfg.vault) { try { await fs.access(cfg.vault); return setVault(cfg.vault); } catch {} }
+  const cfg = await readJSON(configFile(), {}), dir = cfg.vault;
+  if (!dir) return null;
+  if (await there(dir)) return dir === vault ? dir : setVault(dir).catch(() => null);
+  // Google Drive has another letter today, or keeps its files in another place now: the same vault is there
+  const was = cfg.clouds?.[dir];
+  if (was?.rel) for (const c of await findClouds()) {
+    const now = path.join(c.dir, was.rel);
+    if (c.kind === was.kind && !sameDir(now, dir) && await there(path.join(now, '.simpl'))) return setVault(now, dir).catch(() => null);
+  }
   return null;
 });
+// why there's no vault: { name, path, cloud: 'Google Drive', running: it's there, but not the vault, kept: texts waiting to be saved }
+ipcMain.handle('vault:missing', async () => {
+  const cfg = await readJSON(configFile(), {}), dir = cfg.vault; if (!dir) return null;
+  const c = cfg.clouds?.[dir];
+  return { name: path.basename(dir) || dir, path: dir, cloud: c?.label || null, running: !!c && (await findClouds()).some((f) => f.kind === c.kind), kept: await files.rescued(dir) };
+});
+// what couldn't be saved last time is put back now
+ipcMain.handle('vault:restore', () => (vault ? files.restore(movedFrom) : []));
+
+/* moving the vault into a synced folder. The page only says into which of the found ones, never a path */
+let moving = null; // { stop } while it runs
+ipcMain.handle('cloud:state', async () => {
+  const list = await findClouds();
+  if (vault && !vaultCloud) vaultCloud = cloudOf(vault);
+  return { found: list.map((f) => ({ id: f.id, kind: f.kind, label: f.label })), here: vaultCloud?.label || null, name: vault ? path.basename(vault) || 'notes' : '' };
+});
+// how: 'copy' · 'beside' (under a free name) · 'open' (the one that's already there). → { ok } · { exists, free } · { error, … }
+ipcMain.handle('cloud:move', async (e, id, how) => {
+  const c = found.find((f) => f.id === id);
+  if (!c || !vault || moving || !['copy', 'beside', 'open'].includes(how)) throw new Error('Bad request');
+  const name = path.basename(vault) || 'notes', target = path.join(c.dir, 'wrayt', name);
+  if (how === 'open') { if (!(await there(target))) return { error: 'failed' }; await setVault(target); return { ok: true }; }
+  if (vaultCloud || cloudOf(vault)) return { error: 'there' };
+  await files.settled();
+  if (files.waiting || files.lost) return { error: 'unsaved' };
+  await dropOld();
+  const job = moving = { stop: false }; let last = 0;
+  try {
+    const real = await fs.realpath(vault), as = how === 'beside' ? await cloud.freeName(fs, c.dir, name) : name, from = vault;
+    const to = await cloud.copyVault({
+      fs, vault: real, into: c.dir, name: as, stopped: () => job.stop,
+      progress: (done, total) => { if (done === total || Date.now() - last > 60) { last = Date.now(); e.sender.send('cloud:progress', done, total); } },
+      part: async (dir) => writeJSON(configFile(), { ...await readJSON(configFile(), {}), copying: dir }),
+    });
+    await setVault(to, from); // (the old one leaves the list of vaults, so nobody writes in it by mistake)
+    movedFrom = null;
+    return { ok: true };
+  } catch (err) {
+    if (err.code === 'exists') return { exists: true, free: await cloud.freeName(fs, c.dir, name) };
+    return { error: ['space', 'inside', 'unreadable', 'stopped'].includes(err.code) ? err.code : 'failed', file: err.file, need: err.need, room: err.room };
+  } finally { moving = null; await dropOld(); }
+});
+ipcMain.handle('cloud:stop', () => { if (moving) moving.stop = true; });
+ipcMain.handle('cloud:show', () => (vault ? shell.openPath(vault) : null));
+// wrayt was closed in the middle of a copy: what it left there goes away (only ever its own unfinished folder, and as
+// soon as that drive is there)
+async function dropOld() {
+  const { copying } = await readJSON(configFile(), {}); if (typeof copying !== 'string' || moving) return;
+  await cloud.dropPart(fs, copying);
+  if (!(await there(copying)) && await there(path.dirname(path.dirname(copying)))) { const { copying: _, ...cfg } = await readJSON(configFile(), {}); await writeJSON(configFile(), cfg); }
+}
 
 ipcMain.handle('vault:pick', async (e) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
@@ -107,46 +210,33 @@ ipcMain.handle('vault:pick', async (e) => {
   return r.canceled ? null : setVault(r.filePaths[0]);
 });
 
-ipcMain.handle('notes:list', async () => {
-  const files = await fs.readdir(vault, { withFileTypes: true });
-  const notes = [];
-  for (const f of files) {
-    if (!f.isFile() || !f.name.endsWith('.md')) continue;
-    const full = path.join(vault, f.name);
-    const [stat, text] = await Promise.all([fs.stat(full), fs.readFile(full, 'utf8')]);
-    notes.push({ name: f.name.slice(0, -3), mtime: stat.mtimeMs, text });
-  }
-  return notes.sort((a, b) => b.mtime - a.mtime);
-});
-
-ipcMain.handle('notes:read', (_, name) => fs.readFile(inVault(noteName(name) + '.md'), 'utf8'));
-ipcMain.handle('notes:write', (_, name, text) => {
+ipcMain.handle('notes:list', async () => (await files.list(vault, '.md')).sort((a, b) => b.mtime - a.mtime));
+ipcMain.handle('notes:read', (_, name) => files.read(inVault(noteName(name) + '.md')));
+// base: the text this one was made from, as the page read or saved it last. → see saveText in files.js
+const baseOf = (b, max) => (typeof b === 'string' && b.length <= max ? b : undefined);
+ipcMain.handle('notes:write', (_, name, text, base) => {
   if (typeof text !== 'string' || text.length > MAX_NOTE) throw new Error('Bad note text');
-  return writeSafe(inVault(noteName(name) + '.md'), text);
+  return files.saveText(inVault(noteName(name) + '.md'), text, baseOf(base, MAX_NOTE));
 });
 
-ipcMain.handle('notes:create', async (_, wanted) => {
-  const base = safeName(wanted);
-  let name = base, i = 2;
-  while (true) {
-    try { await fs.access(inVault(name + '.md')); name = `${base} ${i++}`; } catch { break; }
-  }
-  await fs.writeFile(inVault(name + '.md'), '');
-  return name;
-});
+// a new, empty file: the wanted name, or the first free one after it
+async function makeFree(base, fileOf) {
+  for (let name = base, i = 2; ; name = `${base} ${i++}`) try { await files.make(fileOf(name)); return name; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+}
+ipcMain.handle('notes:create', (_, wanted) => makeFree(safeName(wanted), (n) => inVault(n + '.md')));
 
 ipcMain.handle('notes:rename', async (_, from, to) => {
   noteName(from); to = safeName(to);
   if (to === from) return from;
-  try { await fs.access(inVault(to + '.md')); return from; } catch {} // name taken → keep old
-  await fs.rename(inVault(from + '.md'), inVault(to + '.md'));
+  if (!(await files.rename(inVault(from + '.md'), inVault(to + '.md')))) return from; // name taken → keep old
   try { await fs.rename(drawingPath(from), drawingPath(to)); } catch {}
   return to;
 });
 
 ipcMain.handle('notes:trash', async (_, name) => {
-  await shell.trashItem(inVault(noteName(name) + '.md')); // goes to Recycle Bin, recoverable
-  try { await shell.trashItem(drawingPath(name)); } catch {}
+  const done = await files.trash(inVault(noteName(name) + '.md')); // the Recycle Bin, or .trash in the vault
+  if (await there(drawingPath(name))) await files.trash(drawingPath(name)).catch(() => {});
+  return done;
 });
 
 // before 0.5.9 a note's drawings lay on one layer, saved in vault/drawings/<note>.svg
@@ -155,14 +245,14 @@ ipcMain.handle('drawing:read', async (_, name) => { try { return await fs.readFi
 ipcMain.handle('drawing:write', async (_, name, svg) => {
   if (!svg) { try { await fs.unlink(drawingPath(name)); } catch {} return; }
   if (typeof svg !== 'string' || svg.length > MAX_NOTE || !svg.startsWith('<svg')) throw new Error('Bad drawing');
-  await fs.mkdir(path.join(vault, 'drawings'), { recursive: true });
-  await writeSafe(drawingPath(name), svg);
+  await subdir('drawings');
+  await files.write(drawingPath(name), svg);
 });
 
 // before a note's old drawing layer is turned into pictures: keep a copy of the drawing and of the note as it was
 ipcMain.handle('drawing:backup', async (_, name) => {
   const dir = path.join('drawings', 'backup');
-  await fs.mkdir(inVault(dir), { recursive: true });
+  await subdir('drawings', 'backup');
   let base = noteName(name), i = 2;
   while (await fs.access(inVault(path.join(dir, base + '.svg'))).then(() => true, () => false)) base = `${name} (${i++})`;
   await fs.copyFile(drawingPath(name), inVault(path.join(dir, base + '.svg')));
@@ -174,48 +264,30 @@ function sketchPath(rel) {
   if (typeof rel !== 'string' || !/^attachments\/drawing-[\w-]{1,60}\.svg$/.test(rel)) throw new Error('Bad drawing name');
   return inVault(rel);
 }
-ipcMain.handle('sketch:read', async (_, rel) => { try { return await fs.readFile(sketchPath(rel), 'utf8'); } catch { return null; } });
+ipcMain.handle('sketch:read', async (_, rel) => { try { return await files.read(sketchPath(rel)); } catch { return null; } });
 ipcMain.handle('sketch:write', async (_, rel, svg) => {
   if (typeof svg !== 'string' || svg.length > MAX_NOTE || !svg.startsWith('<svg')) throw new Error('Bad drawing');
-  await fs.mkdir(path.join(vault, 'attachments'), { recursive: true });
-  await writeSafe(sketchPath(rel), svg);
+  await subdir('attachments').catch(() => {}); // (the vault is away: files.js keeps the drawing until it's back)
+  return files.saveText(sketchPath(rel), svg);
 });
 ipcMain.handle('sketch:drop', async (_, rel) => { try { await fs.unlink(sketchPath(rel)); } catch {} });
 
 /* ---------- canvases: vault/canvases/<name>.canvas (the open JSON Canvas format) ---------- */
 const canvasPath = (name) => inVault(path.join('canvases', noteName(name) + '.canvas'));
-const canvasDir = async () => { const d = path.join(vault, 'canvases'); await fs.mkdir(d, { recursive: true }); return d; };
-ipcMain.handle('canvas:list', async () => {
-  const out = [];
-  for (const f of await fs.readdir(path.join(vault, 'canvases'), { withFileTypes: true }).catch(() => [])) {
-    if (!f.isFile() || !f.name.endsWith('.canvas')) continue;
-    const full = path.join(vault, 'canvases', f.name);
-    const [stat, text] = await Promise.all([fs.stat(full), fs.readFile(full, 'utf8')]);
-    out.push({ name: f.name.slice(0, -7), mtime: stat.mtimeMs, text });
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
-});
-ipcMain.handle('canvas:read', (_, name) => fs.readFile(canvasPath(name), 'utf8'));
-ipcMain.handle('canvas:write', async (_, name, text) => {
+ipcMain.handle('canvas:list', async () => (await files.list(path.join(vault, 'canvases'), '.canvas').catch((e) => { if (e.code === 'ENOENT') return []; throw e; })).sort((a, b) => a.name.localeCompare(b.name)));
+ipcMain.handle('canvas:read', (_, name) => files.read(canvasPath(name)));
+ipcMain.handle('canvas:write', async (_, name, text, base) => {
   if (typeof text !== 'string' || text.length > MAX_CANVAS) throw new Error('Bad canvas');
-  await canvasDir();
-  return writeSafe(canvasPath(name), text);
+  const file = canvasPath(name); await subdir('canvases').catch(() => {});
+  return files.saveText(file, text, baseOf(base, MAX_CANVAS));
 });
-ipcMain.handle('canvas:create', async (_, wanted) => {
-  await canvasDir();
-  const base = safeName(wanted || 'Canvas');
-  for (let name = base, i = 2; ; name = `${base} ${i++}`) {
-    try { await fs.writeFile(canvasPath(name), '', { flag: 'wx' }); return name; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  }
-});
+ipcMain.handle('canvas:create', async (_, wanted) => { await subdir('canvases'); return makeFree(safeName(wanted || 'Canvas'), canvasPath); });
 ipcMain.handle('canvas:rename', async (_, from, to) => {
   to = safeName(to);
   if (to === from) return from;
-  if (await fs.access(canvasPath(to)).then(() => true, () => false)) return from; // name taken → keep the old one
-  await fs.rename(canvasPath(from), canvasPath(to));
-  return to;
+  return (await files.rename(canvasPath(from), canvasPath(to))) ? to : from; // name taken → keep the old one
 });
-ipcMain.handle('canvas:trash', (_, name) => shell.trashItem(canvasPath(name)));
+ipcMain.handle('canvas:trash', (_, name) => files.trash(canvasPath(name)));
 
 require('./fonts')(() => vault);
 
@@ -225,12 +297,12 @@ EXT_IMG.jpeg = 'image/jpeg';
 async function saveImage(bytes, mime) {
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_IMG) throw new Error('Bad image');
   const ext = IMG_EXT[mime] || 'png';
-  await fs.mkdir(path.join(vault, 'attachments'), { recursive: true });
+  await subdir('attachments');
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   let rel, i = 0;
   do { rel = `attachments/image-${stamp}${i ? '-' + i : ''}.${ext}`; i++; }
   while (await fs.access(inVault(rel)).then(() => true, () => false));
-  await fs.writeFile(inVault(rel), Buffer.from(bytes));
+  await fs.writeFile(inVault(rel), Buffer.from(bytes), { flag: 'wx' });
   return rel;
 }
 ipcMain.handle('image:save', (_, bytes, mime) => saveImage(bytes, mime));
@@ -290,10 +362,12 @@ ipcMain.handle('clip:copyPng', async (_, png) => {
   return true;
 });
 
-ipcMain.handle('settings:get', () => readJSON(settingsFile(), {}));
-ipcMain.handle('settings:set', (_, s) => {
-  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('Bad settings');
-  return writeJSON(settingsFile(), s);
+// base: the settings as the page last got or sent them (preload.js adds it), so what another computer changed isn't undone
+const isSettings = (s) => !!s && typeof s === 'object' && !Array.isArray(s);
+ipcMain.handle('settings:get', () => files.getSettings(settingsFile()));
+ipcMain.handle('settings:set', (_, s, base) => {
+  if (!isSettings(s)) throw new Error('Bad settings');
+  return files.saveSettings(settingsFile(), s, isSettings(base) ? base : {});
 });
 
 function createWindow() {
@@ -319,6 +393,10 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  // what other computers changed: files.js watches the folder, but not every synced drive says when something changes.
+  // So look when you come back to the window, and now and then while you're in it
+  win.on('focus', () => files.check());
+  setInterval(() => { if (vaultCloud && !win.isDestroyed() && win.isFocused()) files.check(); }, 20000);
   // F11 = real fullscreen (covers the taskbar); remembered for next start
   readJSON(configFile(), {}).then((c) => { if (c.fullscreen) win.setFullScreen(true); });
   const setFull = async (on) => {
@@ -404,12 +482,13 @@ app.whenReady().then(() => {
     } catch { return new Response('Not found', { status: 404 }); }
   });
   createWindow();
+  dropOld().catch(() => {});
 });
 app.on('window-all-closed', () => app.quit());
-// a save still being written when you quit: finish it first (at most 3 s)
+// a save still being written when you quit: finish it first (at most 3 s, then it's written down for the next start)
 let quitting = false;
 app.on('before-quit', (e) => {
-  if (quitting || !pending.size) return;
+  if (quitting || !files.busy) return;
   e.preventDefault(); quitting = true;
-  Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, 3000))]).then(() => app.quit());
+  files.finish(3000).then(() => app.quit());
 });
