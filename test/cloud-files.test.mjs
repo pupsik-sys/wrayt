@@ -187,3 +187,9 @@ test('settings that are gone or damaged are written whole, not only what changed
   fs.writeFileSync(s, '{"par'); await f.saveSettings(s, { ...all, last: 'C' }, all); assert.deepEqual(JSON.parse(has('.simpl/settings.json')), { parents: { B: 'A' }, last: 'C' });
   assert.equal(has('.simpl/settings.broken.json'), '{"par');
 });
+test('settings: the hidden folder was deleted: it is made again, but never the vault itself', async (t) => {
+  const { f, p, has, vault } = setup(t), s = p('.simpl/settings.json');
+  fs.rmSync(p('.simpl'), { recursive: true }); await f.saveSettings(s, { last: 'A' }, {}); assert.deepEqual(JSON.parse(has('.simpl/settings.json')), { last: 'A' });
+  fs.renameSync(vault, vault + '-away'); await f.saveSettings(s, { last: 'B' }, { last: 'A' }); assert.ok(!fs.existsSync(vault)); fs.renameSync(vault + '-away', vault);
+  assert.ok(await until(() => JSON.parse(has('.simpl/settings.json')).last === 'B'));
+});

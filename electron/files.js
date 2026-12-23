@@ -205,6 +205,7 @@ function createFiles({ rescueDir, tell = () => {}, synced = () => false, trashIt
     if (heldSettings?.file === file) base = heldSettings.base;
     try {
       const { text, data } = await readSettings(file), out = !data || J(data) === J(base) ? mine : merge3(base, mine, data); // (no file, or a damaged one: then ours is all there is)
+      if (await there(path.dirname(path.dirname(file)))) await fs.mkdir(path.dirname(file)).catch((e) => { if (e.code !== 'EEXIST') throw e; }); // (its folder was deleted; the vault itself is never made here)
       await put(file, J(out, null, 2), text);
       heldSettings = null;
       if (J(out) !== J(mine)) tell({ type: 'outside', settings: true });
