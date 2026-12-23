@@ -11,8 +11,8 @@ const strand = (a, b) => ROOM[a] + ROOM[b] + 46;
 const APART = 92; // more air than that between stars of different groups
 const WIDE = 1.55; // the map is a bit wider than high, like the window
 
-const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
-function rng(seed) {
+export const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+export function rng(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
@@ -105,11 +105,10 @@ function crossings(core, X, Y) {
 function fanOut(s, turn) {
   const at = s.arms.map((o) => Math.atan2(o.to.y - s.y, o.to.x - s.x)).sort((a, b) => a - b);
   const gaps = at.length ? at.map((a, i) => ({ a, size: (i + 1 < at.length ? at[i + 1] : at[0] + TAU) - a, n: 0 })) : [{ a: turn, size: TAU, n: 0, round: true }];
-  const step = (g) => g.size / (g.n + (g.round ? 0 : 1));
   for (let k = 0; k < s.fan.length; k++) gaps.reduce((p, g) => (g.size / (g.n + 2) > p.size / (p.n + 2) + 1e-9 ? g : p)).n++;
   let k = 0;
   for (const g of gaps) {
-    const d = step(g), rings = Math.ceil(98 / (s.inner * Math.min(d, 1.05)));
+    const d = g.size / (g.n + (g.round ? 0 : 1)), rings = Math.ceil(98 / (s.inner * Math.min(d, 1.05))); // too close side by side: on more rings, in a mixed order
     for (let j = 0; j < g.n; j++) {
       const l = s.fan[k++], r = rng(hash(l.name)), a = g.a + d * (j + 1) + (r() - 0.5) * 0.28 * d;
       const far = Math.max(s.inner, strand(s.size, l.size)) * (0.96 + r() * 0.14) + (((j * 2) % (rings | 1)) % rings) * 84;
@@ -119,15 +118,14 @@ function fanOut(s, turn) {
 }
 
 const turned = (list, a) => { const c = Math.cos(a), s = Math.sin(a); for (const p of list) { const x = p.x; p.x = x * c - p.y * s; p.y = x * s + p.y * c; } };
-// how much names lie on stars or on each other
-function clutter(list) {
+const disc = (s) => s.room * 0.7; // the ring you see, and a little
+const under = (a, b) => Math.min(a.tag.w + disc(b) - Math.abs(b.x - a.x), a.tag.h + disc(b) - Math.abs(b.y - a.y - a.tag.y)); // a's name on b: how deep
+const tags = (a, b) => Math.min(a.tag.w + b.tag.w + 8 - Math.abs(b.x - a.x), a.tag.h + b.tag.h - Math.abs(b.y + b.tag.y - a.y - a.tag.y)); // one name on the other
+function clutter(list) { // how much names lie on stars or on each other
   let n = 0;
   pairs(list, 340, (a, b) => { n += Math.max(0, under(a, b)) + Math.max(0, under(b, a)) + Math.max(0, tags(a, b)); });
   return n;
 }
-const disc = (s) => s.room * 0.7; // the ring you see, and a little
-const under = (a, b) => Math.min(a.tag.w + disc(b) - Math.abs(b.x - a.x), a.tag.h + disc(b) - Math.abs(b.y - a.y - a.tag.y)); // a's name on b: how deep
-const tags = (a, b) => Math.min(a.tag.w + b.tag.w + 8 - Math.abs(b.x - a.x), a.tag.h + b.tag.h - Math.abs(b.y + b.tag.y - a.y - a.tag.y)); // one name on the other
 
 function shape(group) {
   const main = group.reduce((p, s) => (s.next.length > p.next.length ? s : p)), r = rng(hash(main.name));
@@ -298,7 +296,7 @@ export function growMap(stars, links) {
       let n = 0; const bx = b.x, by = b.y;
       for (const p of piece) {
         const dx = p === b ? 0 : p.x - bx, dy = p === b ? 0 : p.y - by, gap = map.gap(x + dx * c - dy * s, y + dx * s + dy * c, p.room, 46);
-        n += (46 - gap) * 0.4 + Math.max(0, 10 - gap) * 4; if (n > least) return n;
+        n += (46 - gap) * 0.4 + Math.max(0, 10 - gap) * 15; if (n > least) return n;
       }
       for (const o of near) n += Math.abs(Math.hypot(x - o.x, y - o.y) - len) * 0.5;
       return n + Math.max(0, -map.gap((x + a.x) / 2, (y + a.y) / 2, 12, 0)) + (b.on ? Math.hypot(x - bx, y - by) * 0.03 : 0);

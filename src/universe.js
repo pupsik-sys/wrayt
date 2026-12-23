@@ -1,5 +1,5 @@
 import { autoSize, linkGraph } from './graph.js';
-import { ROOM, growMap, starMap } from './starmap.js';
+import { ROOM, growMap, hash, rng, starMap } from './starmap.js';
 // Universe: notes as stars in a dim galaxy, [[links]] as faint lines.
 // Star size = glow magnitude. Auto from connection count, or manual override.
 // Drag a star to move it (connected stars follow on elastic strings); drop it onto another star to connect them.
@@ -8,10 +8,6 @@ import { ROOM, growMap, starMap } from './starmap.js';
 export const R = { small: 4, medium: 8, big: 15 };
 
 /* ---------- tiny seeded noise ---------- */
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
 function makeNoise(seed) {
   const r = rng(seed), P = 256, g = new Float32Array(P * P);
   for (let i = 0; i < g.length; i++) g[i] = r();
@@ -24,14 +20,14 @@ function makeNoise(seed) {
   };
   return (x, y, oct = 5) => { let f = 0, amp = 0.5, fr = 1; for (let o = 0; o < oct; o++) { f += amp * v(x * fr, y * fr); fr *= 2.03; amp *= 0.5; } return f / (1 - Math.pow(0.5, oct)); };
 }
-const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 // star colours: blue-white, warm white, pale violet, pale cyan
 const TINTS = [[205, 222, 255], [255, 236, 214], [214, 198, 255], [196, 232, 255]];
 
-// note-star images (black background, drawn with 'lighter' so black = transparent)
 const ZOOM = [0.3, 4]; // how far out and in
+
+// note-star images (black background, drawn with 'lighter' so black = transparent)
 const load = (f) => Object.assign(new Image(), { src: new URL(`./stars/${f}.png`, import.meta.url).href });
 // every star is the same supernova ring, only smaller; each note gets its own image + turn
 const STARS = [load('big-0'), load('big-1')];
@@ -41,13 +37,13 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
   let N = [], links = [], manual = {};
   const pos = new Map(); // keep star positions between openings: name → { x, y }
   let known = new Set(); // the links of last time, to see which ones are new
-  let glide = 1, still = true; // 0…1: stars on their way to a new place · nothing moves, so there's nothing to work out
+  let glide = 1, takes = 0, still = true; // 0…1: stars on their way to a new place, in so many ms · nothing moves, so there's nothing to work out
   let cam = { x: 0, y: 0, z: 1 }, trip = null, born = 0, t = 0, hover = -1, drag = null, mouse = { x: 0, y: 0 }, running = false;
   let bg = null, twinklers = [];
 
   const W = () => innerWidth, H = () => innerHeight;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const sizeOf = (i) => manual[N[i].n] || autoSize(N[i].deg);
+  const sizeOf = (i) => (manual[N[i].n] in ROOM ? manual[N[i].n] : autoSize(N[i].deg));
   const rad = (i) => R[sizeOf(i)];
 
   /* ---------- background: nebula + two layers of distant stars ---------- */
@@ -129,32 +125,32 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     N = notes.map((n, i) => { const v = hash(n.name); return { n: n.name, x: 0, y: 0, vx: 0, vy: 0, gx: 0, gy: 0, ph: (v % 628) / 100, deg: graph.deg[i], v }; });
     const stars = N.map((s, i) => ({ name: s.n, size: sizeOf(i), x: pos.get(s.n)?.x, y: pos.get(s.n)?.y })), here = stars.filter((s) => s.x !== undefined).length;
     if (here * 2 < N.length || !here) { // the first time, or another vault: a whole new map
-      const map = starMap(stars, links);
-      pos.clear(); settle(map, map); trip = null; cam = framed();
+      pos.clear(); settle(starMap(stars, links)); trip = null; cam = framed();
     } else {
       links.forEach((l) => { l.fresh = !known.has(linkName(l)); });
-      const map = here < N.length || links.some((l) => l.fresh) ? growMap(stars, links) : stars;
-      settle(stars.map((s, i) => (s.x === undefined ? map[i] : s)), map);
+      settle(here < N.length || links.some((l) => l.fresh) ? growMap(stars, links) : stars);
     }
     known = new Set(links.map(linkName));
   }
 
-  // The stars stand at `now` and belong at `map`: they glide over. Every strand remembers how its two stars stand to each other
+  // The stars belong at `map`: new ones are there, the others glide over. Every strand remembers how its two stars stand to each other
   // there (x, y, and how long it is), and pulls only when that's no longer so.
-  function settle(now, map) {
+  function settle(map) {
     let far = 0;
     N.forEach((s, i) => {
-      if (!pos.has(s.n)) { s.x = now[i].x; s.y = now[i].y; } else if (pos.get(s.n) !== s) { s.x = pos.get(s.n).x; s.y = pos.get(s.n).y; }
-      s.gx = map[i].x - now[i].x; s.gy = map[i].y - now[i].y; far = Math.max(far, Math.abs(s.gx), Math.abs(s.gy)); pos.set(s.n, s);
+      const p = pos.get(s.n) || map[i]; s.x = p.x; s.y = p.y; pos.set(s.n, s);
+      s.gx = map[i].x - s.x; s.gy = map[i].y - s.y; far = Math.max(far, Math.abs(s.gx), Math.abs(s.gy));
     });
     links.forEach((l) => { l.x = map[l.b].x - map[l.a].x; l.y = map[l.b].y - map[l.a].y; l.len = Math.min(Math.hypot(l.x, l.y), 3 * (ROOM[sizeOf(l.a)] + ROOM[sizeOf(l.b)])); });
-    glide = far > 0.5 ? 0 : 1; still = false;
+    glide = far > 0.5 ? 0 : 1; takes = Math.min(2600, 900 + far * 1.5); still = false;
   }
   // what's left of the way: 1 at the start, 0 when they've arrived (slow, faster, slow)
   const left = () => 1 - glide * glide * (3 - 2 * glide);
 
   const toW = (x, y) => ({ x: (x - W() / 2) / cam.z + cam.x, y: (y - H() / 2) / cam.z + cam.y });
   const toS = (x, y) => ({ x: (x - cam.x) * cam.z + W() / 2, y: (y - cam.y) * cam.z + H() / 2 });
+  // outside the window: all from A to B beyond the same edge (a star or a name reaches out up to 150 px)
+  const away = (A, B, m = 150) => Math.max(A.x, B.x) < -m || Math.min(A.x, B.x) > W() + m || Math.max(A.y, B.y) < -m || Math.min(A.y, B.y) > H() + m;
   function hit(sx, sy, except = -1) {
     const p = toW(sx, sy); let best = -1, bd = 1e9;
     N.forEach((s, i) => {
@@ -168,7 +164,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
 
   function pullAndPush(h, rest) {
     // two stars that aren't connected ease apart when one is put into the other's room. The star in your hand can be dropped onto others.
-    const room = N.map((_, i) => ROOM[sizeOf(i)] * 0.9);
+    const room = N.map((_, i) => ROOM[sizeOf(i)] * 0.97);
     for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
       const a = N[i], b = N[j], dx = b.x - a.x, near = room[i] + room[j]; if (dx > near || dx < -near) continue;
       const dy = b.y - a.y; if (dy > near || dy < -near || i === h || j === h) continue;
@@ -183,7 +179,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
         const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
         if (d > 1) { l.x = (dx / d) * l.len + wx; l.y = (dy / d) * l.len + wy; }
       }
-      const k = (hand ? 0.012 : 0.004) * (l.fresh ? 1 - rest : 1); // pulled along a bit harder by the star you're moving
+      const k = hand ? 0.012 : 0.004; // pulled along a bit harder by the star you're moving
       const fx = (B.x - A.x - l.x + wx) * k, fy = (B.y - A.y - l.y + wy) * k; A.vx += fx; A.vy += fy; B.vx -= fx; B.vy -= fy;
     });
   }
@@ -192,7 +188,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     const h = held(), el = elastic();
     if (h < 0 && still) return;
     // stars on their way to a new place
-    const was = left(); glide = Math.min(1, glide + (calm.matches ? 1 : dt / 1300)); const rest = left();
+    const was = left(); glide = Math.min(1, glide + (calm.matches ? 1 : dt / takes)); const rest = left();
     if (was > rest) N.forEach((s, i) => { if (i !== h) { s.x += s.gx * (was - rest); s.y += s.gy * (was - rest); } });
     if (el) pullAndPush(h, rest); // elastic off: the star in your hand moves alone and stays exactly where you drop it
     let fast = 0;
@@ -211,8 +207,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
 
   // the star i was dropped onto j: connected, they ease to a free place next to each other
   function connect(i, j) {
-    const el = elastic(), rest = left(), l = { a: i, b: j, x: 0, y: 0, fresh: true };
-    // where the stars will come to rest: i's group is still swinging after your hand
+    const el = elastic(), rest = left(), l = { a: i, b: j, fresh: true };
+    // where the stars would come to rest: i's group is still swinging after your hand
     const now = N.map((s) => ({ x: s.x, y: s.y }));
     if (el) {
       const group = [i], seen = new Set(group); let mx = 0, my = 0;
@@ -225,7 +221,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     }
     links.forEach((k) => { k.fresh = false; }); links.push(l); N[i].deg++; N[j].deg++; known.add(linkName(l));
     const stars = N.map((s, p) => ({ name: s.n, size: sizeOf(p), ...(p === i && !el ? {} : now[p]) })); // not elastic: only the star you dropped moves over
-    settle(now, growMap(stars, el ? links : links.filter((k) => k === l || (k.a !== i && k.b !== i))));
+    settle(growMap(stars, el ? links : links.filter((k) => k === l || (k.a !== i && k.b !== i))));
     N[i].vx = N[i].vy = 0;
   }
 
@@ -325,7 +321,8 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     // links
     const zl = Math.min(1.8, Math.pow(cam.z, 0.7));
     links.forEach(({ a, b }) => {
-      const A = toS(N[a].x, N[a].y), B = toS(N[b].x, N[b].y); const on = hover === a || hover === b || hd === a || hd === b;
+      const A = toS(N[a].x, N[a].y), B = toS(N[b].x, N[b].y); if (away(A, B)) return;
+      const on = hover === a || hover === b || hd === a || hd === b;
       // how wide the helix opens: about a fifth of the smaller star's ring
       const amp = 0.2 * Math.min(S[sizeOf(a)], S[sizeOf(b)]) * Math.max(0.5, zl);
       helix(A, B, amp, on, (N[a].v ^ N[b].v) % 628 / 100, seen);
@@ -336,7 +333,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     const zbase = Math.min(1.8, Math.pow(cam.z, 0.7)), ZMIN = { small: 0.5, medium: 0.56, big: 0.62 };
     const zs = Math.max(0.5, zbase);
     N.forEach((s, i) => {
-      const sz = sizeOf(i), p = toS(s.x, s.y), sp = sprite(sz, s.v);
+      const sz = sizeOf(i), p = toS(s.x, s.y), sp = sprite(sz, s.v); if (away(p, p)) return;
       if (!sp.img.complete || !sp.img.naturalWidth) return;
       // a little life: slow shimmer, and the big ones breathe very gently
       const tw = 0.84 + 0.16 * Math.sin(t * 1.3 + s.ph), breath = 1 + 0.02 * Math.sin(t * 0.5 + s.ph);
@@ -356,7 +353,7 @@ export function createUniverse(sky, { onOpen, onConnect, onSize, showMenu, elast
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = seen;
     N.forEach((s, i) => {
       const big = rad(i) >= R.medium, on = i === hover || i === hd; if (!(big || on || cam.z > 1.6)) return;
-      const p = toS(s.x, s.y);
+      const p = toS(s.x, s.y); if (away(p, p)) return;
       g.font = `${on ? 500 : 400} ${big ? 13 : 11.5}px Inter`; g.textAlign = 'center';
       g.fillStyle = `rgba(255,255,255,${on ? 0.95 : big ? 0.55 : 0.4})`;
       // the name sits just below the ring of gas, not on top of it

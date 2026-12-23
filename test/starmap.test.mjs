@@ -119,6 +119,13 @@ test('two groups got connected: the smaller one comes over, whole', () => {
   const s = g.stars; assert.ok(Math.abs(far(g.map[g.at('Bread')], g.map[g.at('Recipes')]) - far(s[g.at('Bread')], s[g.at('Recipes')])) < 0.01);
 });
 
+test('two big main stars got connected: their stars don\'t end up in each other', () => {
+  for (const n of [4, 8, 14, 20]) {
+    const o = { Big: to(...Array.from({ length: n }, (_, i) => `b${i}`)), Other: to(...Array.from({ length: n - 1 }, (_, i) => `o${i}`)), ...many(n, (i) => [`b${i}`, '']), ...many(n - 1, (i) => [`o${i}`, '']), ...VAULT };
+    const g = grown(o, { ...o, Other: o.Other + to('Big') }); assert.equal(g.moved.length, n); assert.ok(air(g.stars, g.map) > -1, `${n}: ${air(g.stars, g.map)}`);
+  }
+});
+
 test('a link gone or nothing new: nobody moves', () => {
   assert.deepEqual(grown(VAULT, VAULT).moved, []);
   assert.deepEqual(grown(VAULT, { ...VAULT, Recipes: '' }).moved, []);
