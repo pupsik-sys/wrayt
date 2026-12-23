@@ -2,7 +2,7 @@
 // The Universe (star sizes) and the sidebar (subnotes) both read it from here, so they always agree.
 import { nameKey } from './names.js';
 
-const LINK = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
+const LINK = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 const read = new Map(); // text → the names it links to, so unchanged notes aren't searched again
 function linksIn(text) {
   let l = read.get(text);
@@ -25,7 +25,7 @@ export function linkGraph(notes, placed = {}) {
     if (!l) { l = { a, b, ab: false, ba: false }; at.set(key, l); links.push(l); deg[a]++; deg[b]++; }
     return l;
   };
-  notes.forEach((n, a) => { for (const to of linksIn(n.text || '')) { const l = add(a, idx.get(to)); if (l) l[l.a === a ? 'ab' : 'ba'] = true; } });
+  notes.forEach((n, a) => { for (const to of linksIn(n.text || '')) { const l = add(a, idx.get(to) ?? idx.get(to.split('#')[0].trim())); if (l) l[l.a === a ? 'ab' : 'ba'] = true; } });
   for (const [child, parent] of Object.entries(placed)) if (parent) add(idx.get(nameKey(child)), idx.get(nameKey(String(parent))));
   return { links, deg };
 }

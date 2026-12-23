@@ -12,6 +12,11 @@ test('links count once, whichever way they go, and a subnote placed by hand is c
   assert.deepEqual(g.links[0], { a: 0, b: 1, ab: true, ba: true });
 });
 
+test('a # in a link: part of the name when there is such a note, else a place in the note', () => {
+  const g = linkGraph(notes({ A: '[[C# notes]] [[B#part|see]]', B: '', 'C# notes': '', C: '' }));
+  assert.deepEqual(g.deg, [2, 1, 1, 0]);
+});
+
 test('star sizes', () => assert.deepEqual([0, 2, 3, 5, 6, 40].map(autoSize), ['small', 'small', 'medium', 'medium', 'big', 'big']));
 
 test('a main note with its notes under it', () => {

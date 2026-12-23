@@ -41,8 +41,8 @@ export function parse(text) {
       const md = n.type === 'link' ? n.url || '' : n.text || '', size = sizeIn(x) || 1, room = Math.ceil((it.w / size) * 10) / 10;
       let wrap = num(x.wrap, 0) > 0 ? +x.wrap : x.auto ? undefined : room;
       if (!x.wrap && !x.auto && !/[<|`]|!\[/.test(md)) { // …unless that box is far too wide for these words: then it only got so wide by making them bigger
-        const long = Math.max(0, ...md.split('\n').map((l) => l.length)), most = Math.max(60, long * 21); // (the widest letters there are, in the biggest heading)
-        if (room > 620 && long <= 29) wrap = undefined;
+        const most = Math.max(60, ...md.split('\n').map((l) => l.length * (l.startsWith('#') ? 20 : 10))); // (about what the words need)
+        if (room > 620 && most < 500) wrap = undefined;
         if (room > most) it.w = most * size;
       }
       items.push(clean({ ...it, size, wrap, font: x.font, shade: x.shade, kind: 'text', md }));

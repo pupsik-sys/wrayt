@@ -115,7 +115,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   }
   function fit(ids, jump) {
     // (a text from an older version can still have a box far wider than its words: that would show mostly nothing)
-    const wide = doc.items.filter((i) => i.kind === 'text' && i.w > 640 * i.size && !views.get(i.id)?.editor); if (wide.length) { paint(); for (const i of wide) wake(views.get(i.id)); paint(); }
+    const wide = doc.items.filter((i) => i.kind === 'text' && i.w > Math.min(640 * i.size, 1500) && !views.get(i.id)?.editor); if (wide.length) { paint(); for (const i of wide) wake(views.get(i.id)); paint(); }
     const b = ids ? M.bounds(doc.items.filter((i) => ids.has(i.id)), doc.edges.filter((e) => ids.has(e.id))) : M.bounds(doc.items, doc.edges);
     const W = root.clientWidth, H = root.clientHeight; if (!b) return look(W / 2, H / 2, 1);
     const z = clampZ(Math.min(1, (W - 160) / Math.max(1, b[2] - b[0]), (H - 200) / Math.max(1, b[3] - b[1])));
