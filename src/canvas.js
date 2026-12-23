@@ -207,7 +207,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     for (const it of doc.items) {
       const v = views.get(it.id); if (!v.loose || !v.editor) continue;
       v.loose = false; v.room ||= roomOf(v, it);
-      const box = v.room[1] && M.hug(it, v.room, hold?.id === it.id ? hold : null); if (box) boxes.set(it.id, box);
+      const box = v.room[1] && M.hug(it, v.room, [hold, typing?.hold].find((o) => o?.id === it.id)); if (box) boxes.set(it.id, box);
     }
     if (boxes.size) doc = M.place(doc, boxes);
     return !!boxes.size;
@@ -407,6 +407,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     if (side === 'left') it.x -= 60; if (side === 'left' || side === 'right') it.y -= 15; if (side === 'top') it.y -= 30; if (side === 'top' || side === 'bottom') it.x -= 30;
     doc = M.add(doc, { items: [it], edges: link ? [{ id: M.newId(), from: { id: link }, to: { id: it.id }, curve: true, line: 1.5, head: 'end' }] : [] });
     type(it.id, { before, isNew: true });
+    if (side === 'left' || side === 'top') typing.hold = holdOf(it, side === 'left' ? 'w' : 'n'); // it grows away from its arrow
   }
   // a name (frame) or a label (arrow), typed in place
   function typeLabel(el, value, done) {

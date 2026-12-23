@@ -38,8 +38,14 @@ export function parse(text) {
     else if (x.kind === 'ink') items.push({ ...it, kind: 'ink', strokes: penOnly(x.strokes), iw: num(x.iw, it.w) || it.w, ih: num(x.ih, it.h) || it.h });
     else if (x.kind === 'shape') items.push(clean({ ...it, ...x, md: n.text || '' }));
     else { // (before 0.5.10, and in other apps, a text that isn't "auto" is a box of that width: its lines go on breaking there)
-      const size = sizeIn(x) || 1, wrap = num(x.wrap, 0) > 0 ? +x.wrap : x.auto ? undefined : Math.ceil((it.w / size) * 10) / 10;
-      items.push(clean({ ...it, size, wrap, font: x.font, shade: x.shade, kind: 'text', md: n.type === 'link' ? n.url || '' : n.text || '' }));
+      const md = n.type === 'link' ? n.url || '' : n.text || '', size = sizeIn(x) || 1, room = Math.ceil((it.w / size) * 10) / 10;
+      let wrap = num(x.wrap, 0) > 0 ? +x.wrap : x.auto ? undefined : room;
+      if (!x.wrap && !x.auto && !/[<|`]|!\[/.test(md)) { // …unless that box is far too wide for these words: then it only got so wide by making them bigger
+        const long = Math.max(0, ...md.split('\n').map((l) => l.length)), most = Math.max(60, long * 21); // (the widest letters there are, in the biggest heading)
+        if (room > 620 && long <= 29) wrap = undefined;
+        if (room > most) it.w = most * size;
+      }
+      items.push(clean({ ...it, size, wrap, font: x.font, shade: x.shade, kind: 'text', md }));
     }
   }
   const end = (v) => (v && ids.has(String(v.id)) ? { id: String(v.id) } : v && Number.isFinite(v.x) ? { x: v.x, y: v.y } : null);

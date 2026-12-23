@@ -38,7 +38,7 @@ test('a text saves where its lines break; one without a wrap is written so that 
 
 test('a text from before 0.5.10 with a fixed width goes on breaking its lines there, however big it is', () => {
   const old = (width, wrayt) => M.parse(JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Hey', x: 7, y: 8, width, height: 60, wrayt }], edges: [] })).items[0];
-  const wide = old(56391, { size: 21.91 }); assert.deepEqual([wide.x, wide.y, wide.size, wide.wrap], [7, 8, 21.91, 2573.8]);
+  const wide = old(56391, { size: 21.91 }); assert.deepEqual([wide.x, wide.y, wide.size, wide.wrap], [7, 8, 21.91, undefined]); assert(wide.w < 56391 / 5); // nothing breaks there, and the pictures of all canvases get a sensible width too
   assert.equal(old(250).wrap, 250); assert.equal(old(250, { auto: true }).wrap, undefined); assert.equal(old(90, { wrap: 300 }).wrap, 300);
   assert.equal(old(250, { size: 'x', wrap: -4, auto: true }).size, 1);
 });
