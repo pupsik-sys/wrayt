@@ -501,7 +501,10 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
       if (text && side) doc = M.patch(p.base, one.id, { wrap: Math.round((box.w / s) * 10) / 10 }); // where its lines break; the box goes around them
       else if (one && (side || !words)) doc = M.place(p.base, new Map([[one.id, { ...box, ...('ns'.includes(h) && words ? { fit: undefined } : {}) }]]));
       else doc = M.place(p.base, M.fitInto(its, b0, b));
-    }, up: () => { if (!pulled) return; if (text && side) dropWrap(one.id); commit(p.base); } };
+    }, up: () => {
+      if (text && side && pulled) { dropWrap(one.id); const now = item(one.id); if (now.wrap === one.wrap && now.w === one.w) doc = p.base; } // (pulled, but no line breaks any differently: nothing to undo)
+      if (pulled) commit(p.base);
+    } };
   }
   const holdOf = (it, h) => ({ id: it.id, ...(h.includes('w') ? { x: it.x + it.w } : {}), ...(h.includes('n') ? { y: it.y + it.h } : {}) }); // the opposite side stays where it is
   // a wrap that breaks no line has nothing to say: without it, what you write next has the usual room again
