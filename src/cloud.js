@@ -13,16 +13,34 @@ const lf = (s) => s.replace(/\r\n?/g, '\n');
 const same = (a, b) => a === b || (typeof a === 'string' && typeof b === 'string' && lf(a) === lf(b));
 const DRIVE = 'https://www.google.com/drive/download/';
 
-// put a newer text of the same note into its editor: only the part that differs is exchanged, so the cursor, undo and
-// what you're looking at stay where they are
+// where two lists of paragraphs differ: [[from, to, from there, to there], …]
+function changes(a, b) {
+  let s = 0, x = a.length, y = b.length;
+  while (s < x && s < y && a[s].eq(b[s])) s++;
+  while (x > s && y > s && a[x - 1].eq(b[y - 1])) { x--; y--; }
+  const n = x - s, m = y - s, w = m + 1, out = []; if (!n && !m) return out;
+  if (n * m > 1e6) return [[s, x, s, y]]; // (two very different long notes: exchange it all)
+  const same = (i, j) => a[s + i].eq(b[s + j]), len = new Uint16Array((n + 1) * w); // len: how many paragraphs stay from here on
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i * w + j] = same(i, j) ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1]);
+  for (let i = 0, j = 0; i < n || j < m;) {
+    const i0 = i, j0 = j;
+    while ((i < n || j < m) && !(i < n && j < m && same(i, j))) if (j >= m || (i < n && len[(i + 1) * w + j] >= len[i * w + j + 1])) i++; else j++;
+    if (i > i0 || j > j0) out.push([s + i0, s + i, s + j0, s + j]); else { i++; j++; }
+  }
+  return out;
+}
+// put a newer text of the same note into its editor: only what differs is exchanged, so the cursor, undo and what you're
+// looking at stay where they are
 export function takeText(editor, text, scroll) {
-  const { view, state } = editor, tr = state.tr, old = state.doc.content;
-  const next = createDocument(editor.storage.markdown.parser.parse(text), editor.schema), from = old.findDiffStart(next.content);
-  if (from === null) return;
-  let { a, b } = old.findDiffEnd(next.content);
-  const over = from - Math.min(a, b); if (over > 0) { a += over; b += over; }
-  tr.replace(from, a, next.slice(from, b));
-  if (!tr.doc.eq(next)) tr.replaceWith(0, tr.doc.content.size, next.content); // (a difference that doesn't fit in one cut)
+  const { view, state } = editor, tr = state.tr, old = state.doc, next = createDocument(editor.storage.markdown.parser.parse(text), editor.schema);
+  const list = changes(old.content.content, next.content.content), pos = (doc, i) => { let p = 0; while (i) p += doc.child(--i).nodeSize; return p; };
+  if (!list.length) return;
+  for (const [a0, a1, b0, b1] of list.reverse()) {
+    const p = pos(old, a0), q = pos(next, b0), was = old.slice(p, pos(old, a1)).content, now = next.slice(q, pos(next, b1)).content, from = was.findDiffStart(now);
+    let { a, b } = was.findDiffEnd(now); const over = from - Math.min(a, b); if (over > 0) { a += over; b += over; }
+    tr.replace(p + from, p + a, next.slice(q + from, q + b));
+  }
+  if (!tr.doc.eq(next)) tr.replaceWith(0, tr.doc.content.size, next.content); // (a difference that doesn't fit in such cuts)
   const r = scroll?.getBoundingClientRect(), at = r && view.posAtCoords({ left: r.left + r.width / 2, top: r.top + 60 })?.pos, y = at !== undefined && view.coordsAtPos(at).top;
   view.dispatch(tr.setMeta('addToHistory', false));
   if (y) scroll.scrollTop += view.coordsAtPos(tr.mapping.map(at)).top - y;
@@ -39,10 +57,10 @@ export function createCloud(api, app) {
   async function send(write, name, text, was, back) { try { return !(await write(name, text, was))?.later; } catch (e) { back(); throw e; } }
   const savePage = (name, text) => { const was = page; page = text; return send(api.write, name, text, was, () => { if (page === text) page = was; }); };
   const saveWindow = (name, text) => { const was = wins.get(name); wins.set(name, text); return send(api.write, name, text, was, () => { if (wins.get(name) === text) wins.set(name, was); }); };
-  async function saveCanvas(name, text) {
-    if (text === board) return false;
+  async function saveCanvas(name, text) { // (null: nothing was changed on it)
+    if (text === board) return null;
     if (plain === undefined) try { plain = serialize(parse(board)); } catch { plain = null; }
-    if (text === plain) return false; // nothing was changed on it
+    if (text === plain) return null;
     const was = board; board = text; plain = null;
     return send(api.writeCanvas, name, text, was, () => { if (board === text) board = was; });
   }
@@ -115,14 +133,25 @@ export function createCloud(api, app) {
     clearTimeout(waitT); away = false; todo = {}; $('waiting').classList.add('hidden');
     where = (await api.vaultClouds?.())?.[vault] || '';
   }
-  // what couldn't be saved last time was put back into the vault: say where it is
-  function restored(list) {
-    if (!list?.length) return;
+  // notes that were here before and aren't now: the drive is there, but still busy finding its files (for 10 s at most)
+  let looks = 0;
+  const stillEmpty = async (vault) => !!(await api.vaultClouds?.())?.[vault] && looks++ < 5;
+  // what couldn't be saved last time is put back into the vault, and said where it is
+  let kept = [];
+  const restore = async () => { kept.push(...(await api.restoreVault?.()) || []); };
+  function restored() {
+    const list = kept; kept = []; if (!list.length) return;
     const one = list[0], name = one.as || one.name, t = document.createElement('div'); t.className = 'update-toast glass cloud-back';
     const text = document.createElement('span'); text.textContent = `What you wrote last couldn’t be saved then. It’s back, in ${list.map((x) => `“${x.as || x.name}”`).join(', ')}.`;
     const button = (label, run) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { t.remove(); run?.(); }; return b; };
     t.append(text, button('Open', () => (one.canvas ? app.openCanvas(name) : app.open(name))), button('OK'));
     document.body.append(t); requestAnimationFrame(() => t.classList.add('show'));
+  }
+
+  // something goes to the Recycle Bin, or into the vault's own bin on a drive that has none. → did it work
+  async function bin(going) {
+    try { if ((await going)?.folder) say('There’s no Recycle Bin on this drive. It’s in the folder “.trash” in your vault now.'); return true; }
+    catch { say('That can’t be deleted right now. Try again in a moment.'); return false; }
   }
 
   /* ---------- Settings → General ---------- */
@@ -133,7 +162,7 @@ export function createCloud(api, app) {
     const names = now.found.map((f) => f.label), google = now.found.some((f) => f.kind === 'google');
     $('cloudName').textContent = now.here || (names.length > google ? 'Cloud' : 'Google Drive');
     $('cloudSub').textContent = now.here ? `This vault is in ${now.here}` : !names.length ? 'Install Google’s free Drive for desktop, then your vault can live there'
-      : names.length > google ? `${list(names)} ${names.length > 1 ? 'are' : 'is'} on this computer. Your vault isn’t in there yet` : 'A backup, and your vault on all your computers';
+      : names.length > google ? `${list(names)} ${names.length > 1 ? 'are' : 'is'} on this computer. Your vault isn’t in there yet` : 'A backup, on all your computers';
     $('cloudGo').textContent = now.here ? 'Show folder' : names.length ? 'Move my vault there' : 'Get it';
   }
   $('cloudGo').addEventListener('click', () => (now?.here ? api.showVault() : now?.found.length ? ask() : window.open(DRIVE)));
@@ -190,6 +219,6 @@ export function createCloud(api, app) {
     opened: (text) => { page = text; }, unchanged: (text) => text === page, savePage,             // the writing page
     canvasOpened, saveCanvas,                                                                     // the open canvas
     windowOpened: (name, text) => { wins.set(name, text); return text; }, windowIs: (name, text) => wins.get(name) === text, saveWindow, // the note windows on it
-    wait, arrived, restored, showRow, say,
+    wait, stillEmpty, arrived, restore, restored, bin, showRow, say,
   };
 }

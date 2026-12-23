@@ -1,5 +1,5 @@
 /* the vault in Google Drive, OneDrive … (cloud.js) */
-.cloud-say{position:fixed;right:20px;bottom:36px;z-index:75;max-width:340px;font-size:12px;line-height:1.55;color:rgba(255,255,255,.6);text-align:right;text-shadow:0 0 12px #000,0 0 4px #000;
+.cloud-say{position:fixed;right:20px;bottom:36px;z-index:75;max-width:340px;font-size:12px;line-height:1.55;color:rgba(255,255,255,.6);text-align:right;text-wrap:balance;text-shadow:0 0 12px #000,0 0 4px #000;
   opacity:0;transform:translateY(4px);transition:opacity .25s ease-out,transform .25s ease-out;pointer-events:none}
 .cloud-say.show{opacity:1;transform:none}
 

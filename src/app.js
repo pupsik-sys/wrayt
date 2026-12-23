@@ -19,6 +19,7 @@ import { createDotCursor } from './cursor.js';
 import { createCosmos } from './cosmos.js';
 import { createCanvas } from './canvas.js';
 import { plainText, renameNote as renameOnCanvas } from './canvas-model.js';
+import { createCloud } from './cloud.js';
 
 const api = window.simpl || mockApi(); // mock only when previewed outside the desktop app
 const $ = (id) => document.getElementById(id);
@@ -58,6 +59,17 @@ const editor = buildEditor({
 });
 let typing = editor;          // the editor you're typing in right now
 const ed = () => typing;
+
+// which text everything open is based on, and what other computers change in the vault meanwhile
+const cloud = createCloud(api, {
+  editor, flash: (m) => flash(m), notes: () => notes, canvases: () => canvases, current: () => current, canvas: () => canvas,
+  busy: () => !!saveTimer || naming || exporting || !!drag?.started || sketcher.active || editor.view.composing || canvas.pending,
+  refresh: () => refresh(), leaveAll: () => leaveAll(), leave: () => leaveVault(), start: () => start(), menu: (x, y) => vaultMenu(x, y),
+  load: (fn) => { loading = true; try { fn(); } finally { loading = false; } },
+  follow: (name) => { current = name; $('title').value = name; settings.last = name; api.setSettings(settings); renderList(); },
+  settings: (s) => { settings = s; renderList(); if (current) fonts.applyNoteFont(); },
+  open: (name) => openNote(name), openCanvas: (name) => openCanvas(name),
+});
 
 /* ---------- / commands ---------- */
 var slash = createSlash({
@@ -108,7 +120,7 @@ function linesOf(ed) {
 const picturesLoaded = (ed, max = 1500) => Promise.all([...ed.view.dom.querySelectorAll('img')].filter((i) => !i.complete)
   .map((i) => new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, max); })));
 let turn = 0; // goes up whenever something else is opened, so slow work for the page before it can tell and stop
-async function convertOld(ed, name) {
+async function convertOld(ed, name, base) { // base: the note's text as it was read
   const svg = await api.readDrawing(name), mine = turn;
   if (!svg) return;
   const old = parseOld(svg);
@@ -132,7 +144,7 @@ async function convertOld(ed, name) {
     }
     ed.view.dispatch(tr.setMeta('addToHistory', false));
     const text = markdownOf(ed), n = notes.find((x) => x.name === name);
-    await api.write(name, text);
+    await (name === current ? cloud.savePage(name, text) : api.write(name, text, base));
     if (n) n.text = text;
   }
   await api.writeDrawing(name, ''); // (its copy is in drawings/backup)
@@ -149,11 +161,12 @@ async function save() {
   if (!current) return;
   const text = markdownOf(editor);
   const n = notes.find((x) => x.name === current);
-  if (n && n.text === text) return;
-  try { await api.write(current, text); }
-  catch { flash('Couldn’t save, trying again…'); saveTimer = setTimeout(save, 3000); return; } // disk full, file locked…: keep it and retry
+  if (cloud.unchanged(text)) return;
+  let saved; // (false: disk full, file locked, drive away … the main process keeps the text and tries until it's there)
+  try { saved = await cloud.savePage(current, text); }
+  catch { flash('Couldn’t save, trying again…'); saveTimer = setTimeout(save, 3000); return; }
   if (n) { n.text = text; n.mtime = Date.now(); }
-  flash('Saved');
+  if (saved) flash('Saved');
 }
 let flashT;
 function flash(msg) {
@@ -370,20 +383,24 @@ async function openNote(name) {
   const mine = ++turn;
   sketcher.finish();
   await renaming;
-  if (canvasOn()) await leaveCanvas();
+  if (canvasOn()) await canvas.flush();
   if (saveTimer) await save();
   if (spotT) spotNow();
   let n = notes.find((x) => nameKey(x.name) === nameKey(name));
   if (!n) { name = await api.create(name); await refresh(); n = notes.find((x) => x.name === name); }
   sweepDrawings();
-  const text = await api.read(n.name);
+  const read = () => api.read(n.name).catch(() => null);
+  let text = await read();
   if (mine !== turn) return; // something else was opened meanwhile
-  current = n.name;
+  if (text === null) return cloud.say(`“${n.name}” can’t be read right now. Try again in a moment.`); // its drive is away, or it isn't downloaded yet: stay where you are
+  if (canvasOn()) { await leaveCanvas(); text = (await read()) ?? text; if (mine !== turn) return; }
+  if (saveTimer) save(); // letters typed while this one was loading
+  current = n.name; n.text = text; cloud.opened(text);
   fonts.applyNoteFont();
   loading = true;
   loadText(editor, text);
   loading = false;
-  await convertOld(editor, current).catch(() => flash('Couldn’t bring the old drawings along'));
+  await convertOld(editor, current, text).catch(() => flash('Couldn’t bring the old drawings along'));
   if (mine !== turn) return;
   $('title').value = current;
   settings.last = current; delete settings.lastCanvas; api.setSettings(settings);
@@ -393,11 +410,13 @@ async function openNote(name) {
 }
 
 // drawings that were redrawn or deleted leave their file behind: gone once no note or canvas uses it
-function sweepDrawings() { sketcher.sweep((src) => [...notes, ...canvases].some((n) => n.text.includes(src))); }
+// (while a note can't be read nobody knows what it uses: then nothing goes)
+function sweepDrawings() { if (![...notes, ...canvases].some((n) => n.unread)) sketcher.sweep((src) => [...notes, ...canvases].some((n) => n.text.includes(src))); }
 
 async function newNote() {
   await leaveAll();
-  const name = await api.create('Untitled');
+  const name = await api.create('Untitled').catch(() => null);
+  if (!name) return cloud.say('A new note isn’t possible right now, the vault can’t be reached.');
   await refresh();
   await openNote(name);
   $('title').select();
@@ -420,11 +439,11 @@ async function renameCurrent() {
   for (const n of notes) {
     if (n.name === old || !re.test(n.text)) continue;
     re.lastIndex = 0;
-    await api.write(n.name, n.text.replace(re, `[[${name}`));
+    await api.write(n.name, n.text.replace(re, `[[${name}`), n.text);
   }
   for (const c of canvases) {
     let text; try { text = renameOnCanvas(c.text, old, name, re); } catch { continue; }
-    if (text !== c.text) await api.writeCanvas(c.name, text);
+    if (text !== c.text) await api.writeCanvas(c.name, text, c.text);
   }
   await refresh();
   if (settings.noteFonts?.[old]) { settings.noteFonts[name] = settings.noteFonts[old]; delete settings.noteFonts[old]; api.setSettings(settings); }
@@ -434,15 +453,18 @@ async function renameCurrent() {
   if (settings.order) { settings.order = settings.order.map((n) => (n === old ? name : n)); api.setSettings(settings); }
   if (settings.spots?.[old]) { settings.spots[name] = settings.spots[old]; delete settings.spots[old]; api.setSettings(settings); }
   if (settings.writeFont?.[old]) { settings.writeFont[name] = settings.writeFont[old]; delete settings.writeFont[old]; api.setSettings(settings); }
-  loading = true; loadText(editor, await api.read(current)); loading = false;
+  editor.view.dispatch(editor.state.tr); // links look right again (loading the note anew here would drop what you typed since)
   $('title').value = name;
 }
 
 $('title').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); editor.commands.focus('start'); }
 });
-let renaming = null;
-$('title').addEventListener('blur', () => { renaming = renameCurrent().catch(() => {}); });
+let renaming = null, naming = false;
+$('title').addEventListener('blur', () => {
+  naming = true;
+  renaming = renameCurrent().catch(() => { $('title').value = current || ''; cloud.say('The new name couldn’t be saved right now. Try again in a moment.'); }).finally(() => { naming = false; });
+});
 
 /* ---------- [[ link popup ---------- */
 let pop = { open: false, items: [], sel: 0, query: '' };
@@ -617,7 +639,8 @@ $('notes').addEventListener('contextmenu', (e) => {
     label: 'Move to Recycle Bin',
     run: async () => {
       if (name === current) { clearTimeout(saveTimer); saveTimer = null; }
-      await api.trash(name);
+      if (!(await cloud.bin(api.trash(name)))) { if (name === current) scheduleSave(); return; }
+      binned.add(name);
       for (const [c, p] of Object.entries(parents())) if (p === name || c === name) delete parents()[c];
       if (settings.order) settings.order = settings.order.filter((n) => n !== name);
       if (settings.spots) delete settings.spots[name];
@@ -632,24 +655,25 @@ $('newNote').addEventListener('click', newNote);
 // the vault name in the sidebar: switch between vaults you've opened, or open another folder
 async function leaveAll() { sketcher.finish(); await renaming; if (canvasOn()) await canvas.flush(); if (saveTimer) await save(); if (spotT) spotNow(); }
 async function leaveVault() { await leaveAll(); if (canvasOn()) await leaveCanvas(); }
+// (nothing picked, but the canvas that was open is closed by now: then the vault starts again as it was)
+async function pickVault() { await leaveVault(); if ((await api.pickVault().catch(() => null)) || !current) start(); }
+async function vaultMenu(x, y) {
+  const now = await api.currentVault(), recent = (await api.recentVaults?.()) || [now], clouds = (await api.vaultClouds?.()) || {};
+  showMenu(x, y, 'Vaults', [
+    ...recent.map((v) => ({
+      label: v.split(/[\\/]/).pop() + (clouds[v] ? ' · ' + clouds[v] : ''), check: v === now,
+      run: async () => { if (v === now) return; await leaveVault(); await api.switchVault(v).catch(() => cloud.say('That vault isn’t there right now.')); start(); },
+    })),
+    { label: '＋ Open another folder…', run: pickVault },
+  ]);
+}
 $('vaultBtn').addEventListener('click', async (e) => {
   e.stopPropagation();
-  const r = $('vaultBtn').getBoundingClientRect(), now = await api.currentVault();
-  const recent = (await api.recentVaults?.()) || [now];
+  const r = $('vaultBtn').getBoundingClientRect();
   side.classList.add('keep'); // the menu sits outside the sidebar; don't let it slide away under it
-  showMenu(Math.max(12, r.left), r.bottom + 6, 'Vaults', [
-    ...recent.map((v) => ({
-      label: v.split(/[\\/]/).pop(), check: v === now,
-      run: async () => { if (v === now) return; await leaveVault(); await api.switchVault(v); start(); },
-    })),
-    { label: '＋ Open another folder…', run: async () => { await leaveVault(); if (await api.pickVault()) start(); } },
-  ]);
+  vaultMenu(Math.max(12, r.left), r.bottom + 6);
 });
-$('changeVault').addEventListener('click', async () => {
-  await leaveVault();
-  $('settings').classList.add('hidden');
-  if (await api.pickVault()) start();
-});
+$('changeVault').addEventListener('click', () => { $('settings').classList.add('hidden'); pickVault(); });
 
 /* ---------- universe ---------- */
 const uni = createUniverse($('sky'), {
@@ -658,10 +682,10 @@ const uni = createUniverse($('sky'), {
     if (canvasOn()) await canvas.flush(); else if (saveTimer) await save();
     const text = await api.read(from);
     const next = text.replace(/\s*$/, '') + (text.trim() ? '\n\n' : '') + `[[${to}]]\n`;
-    await api.write(from, next);
+    await api.write(from, next, text);
     const n = notes.find((x) => x.name === from); if (n) n.text = next;
-    if (from === current) { loading = true; editor.commands.setContent(next); loading = false; }
-    canvas.noteChanged(from, next);
+    if (from === current) { loading = true; editor.commands.setContent(next); loading = false; cloud.opened(next); }
+    cloud.windowOpened(from, next); canvas.noteChanged(from, next);
     flash(`Linked ${from} → ${to}`);
   },
   onSize: (sizes) => { settings.sizes = sizes; api.setSettings(settings); },
@@ -697,22 +721,25 @@ const finder = createFinder({
 });
 
 /* ---------- canvases ---------- */
+const binned = new Set(); // notes deleted here since the start
 const canvas = createCanvas({
-  root: $('cv'), api, sketcher, popups, noteExists, openNote, showMenu, editorMenu, fontStack, exportPdf: () => exportPdf(), flash: (m) => flash(m),
-  noteText: (n) => notes.find((x) => nameKey(x.name) === nameKey(n))?.text || '',
+  root: $('cv'), api, sketcher, popups, noteExists: (n) => notes.some((x) => !x.unread && nameKey(x.name) === nameKey(n)), openNote, showMenu, editorMenu, fontStack, exportPdf: () => exportPdf(), flash: (m) => flash(m),
+  noteText: (n) => { const x = notes.find((x) => nameKey(x.name) === nameKey(n)); return x ? cloud.windowOpened(x.name, x.text) : ''; },
   noteFont: (n, el) => noteTarget(notes.find((x) => nameKey(x.name) === nameKey(n))?.name || n, el),
   // a note written in its window on the canvas (one that was deleted meanwhile stays deleted)
   saveNote: async (name, text) => {
-    const n = notes.find((x) => nameKey(x.name) === nameKey(name)); if (!n || n.text === text) return;
-    await api.write(n.name, text); n.text = text; n.mtime = Date.now(); flash('Saved');
+    const n = notes.find((x) => nameKey(x.name) === nameKey(name)); if (!n && binned.has(name)) return;
+    if (n) name = n.name; if (cloud.windowIs(name, text)) return;
+    const saved = await cloud.saveWindow(name, text); if (n) { n.text = text; n.mtime = Date.now(); } else refresh(); // (deleted on another computer while you wrote in it: it's back)
+    if (saved) flash('Saved');
   },
   pickNote: (then) => finder.show({ hint: 'Which note?', then: async (n) => { const name = n.isNew ? await makeNote(n.name) : n.name; await bringOld(name); if (canvasOn()) then(name); } }),
   setTyping: (e, target) => { typing = e || editor; fontTarget = target || null; },
   busy: () => $('uni').classList.contains('on') || !$('settings').classList.contains('hidden') || finder.isOpen() || !$('ctx').classList.contains('hidden') || fonts.isOpen(),
   spell: () => String(!!prefs.spellcheck),
   onSave: async (name, text) => {
-    const c = canvases.find((x) => x.name === name); if (!c || c.text === text) return false;
-    await api.writeCanvas(name, text); c.text = text; return true;
+    const saved = await cloud.saveCanvas(name, text); if (saved === null) return false; // nothing changed
+    const c = canvases.find((x) => x.name === name); if (c) c.text = text; return saved;
   },
   onRename: async (from, to) => {
     const now = await api.renameCanvas(from, to); if (now === from) return from;
@@ -734,7 +761,7 @@ async function openCanvas(name, how) {
   await leaveAll();
   await Promise.all(making.values()); await refresh(); // the note windows show what's really on disk
   if (mine !== turn) return;
-  try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); }
+  try { const text = await api.readCanvas(name); if (mine !== turn) return; await canvas.open(name, text, how); cloud.canvasOpened(text); }
   catch { flash('This canvas can’t be opened, its file is damaged'); return; }
   current = null; popups.hide(); editor.view.dom.blur();
   document.body.classList.add('canvas-on');
@@ -747,7 +774,7 @@ async function bringOld(name) {
   if (!canvasOn() || !(await api.readDrawing(name).catch(() => ''))) return;
   const text = await api.read(name); if (!canvasOn()) return;
   loading = true; loadText(editor, text); loading = false;
-  await convertOld(editor, name).catch(() => {});
+  await convertOld(editor, name, text).catch(() => {});
 }
 async function leaveCanvas() { await canvas.close(); document.body.classList.remove('canvas-on'); }
 $('newCanvas').addEventListener('click', async () => {
@@ -760,7 +787,7 @@ $('canvases').addEventListener('contextmenu', (e) => {
   e.preventDefault(); const name = d.dataset.canvas;
   showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: async () => { await openCanvas(name); exportPdf(); } }, { label: 'Move to Recycle Bin', run: async () => {
     const open = canvas.name === name; if (open) await leaveCanvas();
-    await api.trashCanvas(name);
+    await cloud.bin(api.trashCanvas(name));
     if (settings.canvasCams) delete settings.canvasCams[name];
     delete settings.lastCanvas; api.setSettings(settings); await refresh();
     if (open) notes.length ? openNote((notes.find((n) => n.name === settings.last) || notes[0]).name) : newNote();
@@ -787,21 +814,23 @@ addEventListener('beforeunload', () => { sketcher.finish(); if (canvasOn()) canv
 /* ---------- start ---------- */
 async function start() {
   const v = await api.currentVault();
-  if (!v) { $('welcome').classList.remove('hidden'); return; }
+  if (!v) { if (!(await cloud.wait())) $('welcome').classList.remove('hidden'); return; } // (its folder isn't there yet: wait for it)
   $('welcome').classList.add('hidden');
   $('vaultName').textContent = v.split(/[\\/]/).pop();
-  settings = await api.getSettings();
-  await fonts.load();
   current = null;
-  await refresh();
+  try { settings = await api.getSettings(); await cloud.restore(); await fonts.load(); await refresh(); } catch { return cloud.wait(true); }
+  if (!notes.length && settings.last && await cloud.stillEmpty(v)) return cloud.wait(true);
+  await cloud.arrived(v);
   if (!notes.length) {
     await api.create('Welcome');
-    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic, Ctrl+H → highlight\n- Tab / Shift+Tab → indent, sub-points\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n');
+    await api.write('Welcome', '## Hi.\n\nThis is **wrayt**. Just write.\n\n- Ctrl+Shift+1 / 2 / 3 → headings\n- Ctrl+B → bold, Ctrl+I → italic, Ctrl+H → highlight\n- Tab / Shift+Tab → indent, sub-points\n- Type [[ to link another note\n- Type / for tables, blocks and more\n- Ctrl+N → new note, Ctrl+K → search, Ctrl+G → universe\n\nMove your mouse to the left edge to see your notes.\n', '');
     await refresh();
   }
+  cloud.restored();
   if (settings.lastCanvas && canvases.some((c) => c.name === settings.lastCanvas)) { await openCanvas(settings.lastCanvas); if (canvasOn()) return; }
-  const last = notes.find((n) => n.name === settings.last);
-  openNote((last || notes[0]).name);
+  const can = notes.filter((n) => !n.unread), last = can.find((n) => n.name === settings.last), mine = turn + 1;
+  await openNote((last || can[0] || notes[0]).name);
+  if (mine === turn && !current) cloud.wait(true); // not one note can be read yet
 }
 $('pickVault').addEventListener('click', async () => { if (await api.pickVault()) start(); });
 start();
@@ -859,6 +888,7 @@ async function openSettings(tab) {
   $('settings').classList.remove('hidden');
   showTab(typeof tab === 'string' ? tab : document.querySelector('.set-tabs button.on')?.dataset.tab || 'general');
   $('setVault').textContent = (await api.currentVault()) || '';
+  cloud.showRow();
   $('setVersion').textContent = api.version ? 'wrayt ' + (await api.version()) : 'wrayt (preview)';
 }
 $('openSettings').addEventListener('click', () => openSettings());

@@ -15,7 +15,17 @@ export function mockApi() {
   const drawings = new Map(), sketches = new Map(), canvases = new Map();
   let fonts = [];
   const images = new Map();
+  let inCloud = null, onProgress = () => {}, stop = false; // Google Drive, played: Settings → General → Move my vault there
   return {
+    vaultClouds: async () => (inCloud ? { 'C:/demo vault': inCloud } : {}),
+    missingVault: async () => null,
+    restoreVault: async () => [],
+    onVault: () => {},
+    cloudState: async () => ({ found: [{ id: 'google', kind: 'google', label: 'Google Drive' }, { id: 'onedrive', kind: 'onedrive', label: 'OneDrive' }], here: inCloud, name: 'demo vault' }),
+    moveToCloud: async (id) => { stop = false; for (let i = 0; i <= 80 && !stop; i++) { onProgress(i, 80); await new Promise((r) => setTimeout(r, 25)); } if (stop) return { error: 'stopped' }; inCloud = id === 'google' ? 'Google Drive' : 'OneDrive'; return { ok: true }; },
+    stopCloud: async () => { stop = true; },
+    showVault: async () => {},
+    onCloudProgress: (fn) => { onProgress = fn; },
     currentVault: async () => 'C:/demo vault',
     pickVault: async () => 'C:/demo vault',
     recentVaults: async () => ['C:/demo vault', 'C:/another vault'],
