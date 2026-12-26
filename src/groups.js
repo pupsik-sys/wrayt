@@ -49,7 +49,7 @@ export const drop = (groups, canvas) => groups.map((g) => (g.items.includes(canv
 export const put = (groups, canvas, name) => drop(groups, canvas).map((g) => (g.name === name ? { ...g, items: [...g.items, canvas] } : g)); // name null: in no group
 export const renamed = (groups, from, to) => drop(groups, to).map((g) => (g.items.includes(from) ? { ...g, items: g.items.map((n) => (n === from ? to : n)) } : g));
 
-/* ---------- the short list in the sidebar ---------- */
+/* ---------- the short list to pick from (Catch: "Put on a canvas") ---------- */
 const KEEP = 12;
 export const used = (recent, name) => [name, ...(recent || []).filter((n) => n !== name)].slice(0, KEEP);
 // the ones you opened last; if that isn't enough, the last changed

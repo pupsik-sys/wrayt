@@ -1,5 +1,6 @@
 // Catch as plain data: where a new thought floats, and what becomes of it as a note or on a canvas. Nothing here touches the page.
 import * as M from './canvas-model.js';
+import { inWords } from './when.js';
 
 /* ---------- the map ---------- */
 // the free spot nearest to (cx, cy) for something of this size. taken: boxes [x0, y0, x1, y1]
@@ -16,9 +17,7 @@ export const around = (boxes) => (boxes.length ? [Math.min(...boxes.map((b) => b
 /* ---------- when it was caught: in its name, 2026-12-23-140533-… ---------- */
 export function when(id, now = new Date()) {
   const m = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)/.exec(id); if (!m) return '';
-  const [y, mo, d, h, mi] = m.slice(1).map(Number), days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(y, mo - 1, d)) / 864e5), time = `${h}:${String(mi).padStart(2, '0')}`;
-  if (days === 0) return time; if (days === 1) return 'Yesterday ' + time;
-  return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][mo - 1]}${y === now.getFullYear() ? '' : ' ' + y}`;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number); return inWords(new Date(y, mo - 1, d, h, mi), now);
 }
 
 /* ---------- plain words → Markdown ---------- */

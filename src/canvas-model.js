@@ -197,7 +197,7 @@ export const scaled = (i, k) => ({ w: i.w * k, h: i.h * k, ...(i.kind === 'text'
 export const NOTE_MAX = 720; // a window that fits its note stops growing here (at size 1) and scrolls
 export function hug(it, [w, h], hold) {
   const s = it.size || 1, up = (n) => Math.ceil(n * 10 - 0.01) / 10;
-  const box = it.kind === 'text' ? { w: up(w * s), h: up(h * s) } : it.kind === 'note' ? (it.fit ? { h: Math.min(NOTE_MAX, h) * s } : {}) : { h: Math.max(it.h, h) };
+  const box = it.kind === 'text' ? { w: up(w * s), h: up(h * s) } : it.kind === 'note' ? (it.fit ? { h: Math.min(NOTE_MAX, h) * s } : {}) : { w: Math.max(it.w, w), h: Math.max(it.h, h) };
   if (hold?.x !== undefined) box.x = hold.x - (box.w ?? it.w); if (hold?.y !== undefined) box.y = hold.y - (box.h ?? it.h);
   return Object.keys(box).some((k) => Math.abs(box[k] - it[k]) > 0.01) ? box : null;
 }

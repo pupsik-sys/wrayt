@@ -7,7 +7,7 @@ import { NS, SIZES, pathD } from './ink.js';
 import * as M from './canvas-model.js';
 import { onCanvas } from './thoughts.js';
 
-const ZMIN = 0.08, ZMAX = 4, GRID = 26, SMALLEST = 0.2, BIGGEST = 40; // (text sizes a corner can reach)
+const ZMIN = 0.08, ZMAX = 4, GRID = 26, SMALLEST = 0.2, BIGGEST = 40, WORD = 420; // (text sizes a corner can reach; how wide a word can make a shape)
 const SHADES = [1, 0.62, 0.36], TEXT_SIZES = [['S', 0.8], ['M', 1], ['L', 1.6], ['XL', 2.6]];
 const PIC = 'application/x-wrayt-canvas';
 
@@ -218,7 +218,14 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   function roomOf(v, it) {
     const k = cam.z * (it.kind === 'shape' ? 1 : it.size || 1), box = v.in.getBoundingClientRect(), h = box.height / k; v.seen = [box.width / k, h];
     if (it.kind === 'note') return [0, h && Math.ceil(h - 0.05) + v.el.firstChild.offsetHeight];
-    if (it.kind === 'shape') return [0, it.md || v.dirty ? h + 20 : 0];
+    if (it.kind === 'shape') {
+      if (!it.md && !v.dirty) return [0, 0]; if (typing?.v !== v) return [0, h + 20];
+      // while you write: a small shape gets wide enough for its longest word (up to WORD), and is as high as the words are then
+      const css = v.in.style, size = () => v.in.getBoundingClientRect(); css.width = 'min-content'; const need = Math.min(WORD, size().width / k);
+      if (need <= box.width / k + 0.5) { css.width = ''; return [0, h + 20]; }
+      css.width = need + 'px'; const high = size().height / k, edge = 2 * (+it.line || 0); css.width = '';
+      return [Math.ceil((it.shape === 'ellipse' ? need / 0.74 : need + 24) + edge + 0.5), high + 20];
+    }
     let right = v.editor.isEmpty ? box.left + Math.max(24 * k, box.width) : box.left; const put = (r) => { if (r.right > right) right = r.right; };
     for (const e of v.in.querySelectorAll('br,code,mark,pre,hr,table,.fold,.img-wrap:not(.placed),.placed .img-box')) for (const r of e.getClientRects()) put(r);
     const words = document.createTreeWalker(v.in, NodeFilter.SHOW_TEXT);
@@ -271,7 +278,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     v.md = note ? noteText(it.note) : it.md || ''; v.loading = true;
     v.editor = buildEditor({
       element: v.in, api, flash, noteExists, sketcher, editable: false, placeholder: it.kind === 'text' || note ? 'Write…' : '',
-      key: (e) => popups.key(e) || (e.key === 'Escape' && (e.stopPropagation(), stopTyping(), true)),
+      key: (e) => popups.key(e) || (e.key === 'Escape' && (e.stopPropagation(), stopTyping(), true)) || bareKey(e),
       reveal: () => { chase = true; draw(); return true; },
       onUpdate: () => {
         if (v.loading) return;
@@ -310,30 +317,30 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   let overHtml = '';
   const selBox = () => M.bounds(picked(), pickedEdges());
   function paintOver() {
-    const its = picked(), eds = pickedEdges(), one = its.length === 1 && !eds.length ? its[0] : null, busyNow = act && act.kind !== 'press'; let h = '';
+    const its = picked(), eds = pickedEdges(), one = its.length === 1 && !eds.length ? its[0] : null, busyNow = act && act.kind !== 'press', writing = typing && !bare(); let h = '';
     if (its.length) {
       const b = scr(M.bounds(its)), [x0, y0, x1, y1] = b;
       if (its.length > 1) for (const i of its) h += div('cv-one', ...scr(M.boxOf(i)));
-      h += div('cv-sel' + (typing ? ' soft' : ''), ...b);
-      if (!typing && (!busyNow || act.kind === 'resize')) {
+      h += div('cv-sel' + (writing ? ' soft' : ''), ...b);
+      if (!writing && (!busyNow || act.kind === 'resize')) {
         const hs = one && one.kind === 'text' ? ['e', 'w'] : one && ['image', 'ink'].includes(one.kind) || !one ? [] : ['n', 'e', 's', 'w'];
         const out = x1 - x0 < 30 ? 5 : 0; // (a single letter: beside it, so you can still grab the letter)
         for (const s of hs) h += s === 'n' || s === 's' ? div('cv-h ns', x0 + 6, (s === 'n' ? y0 : y1) - 5, x1 - 6, (s === 'n' ? y0 : y1) + 5, ` data-h="${s}"`) : div('cv-h ew', (s === 'w' ? x0 - out : x1 + out) - 5, y0 + 6, (s === 'w' ? x0 - out : x1 + out) + 5, y1 - 6, ` data-h="${s}"`);
         for (const s of ['nw', 'ne', 'se', 'sw']) { const x = s.includes('w') ? x0 : x1, y = s.includes('n') ? y0 : y1; h += div('cv-h dot ' + (s === 'nw' || s === 'se' ? 'nwse' : 'nesw'), x - 4, y - 4, x + 4, y + 4, ` data-h="${s}"`); }
       }
-      if (one && !typing && !act && one.kind !== 'frame' && tool === 'select') for (const [s, x, y] of [['top', (x0 + x1) / 2, y0 - 20], ['right', x1 + 20, (y0 + y1) / 2], ['bottom', (x0 + x1) / 2, y1 + 20], ['left', x0 - 20, (y0 + y1) / 2]]) h += div('cv-link', x - 9, y - 9, x + 9, y + 9, ` data-link="${s}" title="Drag for an arrow · click for the next thought"`);
+      if (one && !writing && !act && one.kind !== 'frame' && tool === 'select') for (const [s, x, y] of [['top', (x0 + x1) / 2, y0 - 20], ['right', x1 + 20, (y0 + y1) / 2], ['bottom', (x0 + x1) / 2, y1 + 20], ['left', x0 - 20, (y0 + y1) / 2]]) h += div('cv-link', x - 9, y - 9, x + 9, y + 9, ` data-link="${s}" title="Drag for an arrow · click for the next thought"`);
     }
     if (eds.length === 1 && !its.length) { const r = wires.get(eds[0].id)?.r; if (r) for (const [k, p] of [['from', r.a], ['to', r.b]]) { const [x, y] = scr([...p, ...p]); h += div('cv-h dot end', x - 5, y - 5, x + 5, y + 5, ` data-end="${k}"`); } }
     for (const g of guides) h += g.axis === 'x' ? div('cv-guide', g.at * cam.z + cam.x, g.from * cam.z + cam.y, g.at * cam.z + cam.x + 1, g.to * cam.z + cam.y) : div('cv-guide', g.from * cam.z + cam.x, g.at * cam.z + cam.y, g.to * cam.z + cam.x, g.at * cam.z + cam.y + 1);
     if (act?.rect) h += div('cv-marquee', ...scr(act.rect));
     if (h !== overHtml) { overHtml = h; over.innerHTML = h; }
-    paintOpts(its, eds);
+    paintOpts(its, eds, writing);
   }
 
   /* ---------- the options next to what you picked ---------- */
   let optsHtml = '';
-  function paintOpts(its, eds) {
-    const none = (!its.length && !eds.length) || typing || act || tool !== 'select';
+  function paintOpts(its, eds, writing) {
+    const none = (!its.length && !eds.length) || writing || act || tool !== 'select';
     opts.classList.toggle('on', !none); if (none) return;
     const b = (o, k, title, on) => `<button data-o="${o}" title="${title}" class="${on ? 'on' : ''}">${ICON[k] ? icon(k) : k}</button>`, sep = '<span class="sep"></span>', parts = [];
     const all = [...its, ...eds], is = (k) => all.every((i) => i.kind === k), same = (f) => (new Set(all.map(f)).size === 1 ? f(all[0]) : undefined);
@@ -376,17 +383,27 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   const frameName = () => `Frame ${doc.items.filter((i) => i.kind === 'frame').length + 1}`;
 
   /* ---------- writing ---------- */
-  function type(id, { x, y, all, before = doc, isNew = false } = {}) {
+  function type(id, { x, y, all, before = doc, isNew = false, made = false } = {}) {
     stopTyping();
     const v = views.get(id) || (paint(), views.get(id)), it = item(id); if (!v?.in || !wake(v)) return;
     setTool('select'); sel = new Set([id]);
-    typing = { id, v, before, isNew };
+    typing = { id, v, before, isNew, made };
     v.el.classList.add('typing'); v.editor.setEditable(true, false);
     setTyping(v.editor, it.kind === 'note' ? noteFont(it.note, v.in) : { id: 'canvas:' + name, el: v.in, label: 'Whole text', get: () => item(id)?.font, set: (f) => { doc = M.patch(doc, id, { font: f || undefined }); changed(); } });
     const { view } = v.editor, p = x !== undefined && view.posAtCoords({ left: x, top: y });
     if (all) v.editor.commands.selectAll(); else if (p) v.editor.commands.setTextSelection(p.pos); else v.editor.commands.setTextSelection(v.editor.state.doc.content.size - 1);
     view.dom.focus({ preventScroll: true }); view.focus(); v.editor.view.dispatch(v.editor.state.tr);
     draw();
+  }
+  // a shape you just drew has the cursor in it. Until you write something it's still a shape like any other: with its
+  // handles and options around it, and these keys mean the shape, not the words that aren't there
+  const bare = () => !!typing?.made && !typing.v.dirty && typing.v.editor.isEmpty && !typing.v.editor.can().undo();
+  function bareKey(e) {
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey && !e.altKey && !e.shiftKey; if (!bare()) return false;
+    if (k === 'enter') return true; // (you are writing in it already)
+    if (ctrl && 'cx'.includes(k)) { stopTyping(); return false; } // (the copying itself comes right after)
+    const run = ctrl ? { z: () => step(hist, future), d: duplicate }[k] : k === 'delete' || k === 'backspace' ? del : null; if (!run) return false;
+    e.stopPropagation(); stopTyping(); run(); return true;
   }
   function stopTyping() {
     if (!typing) return;
@@ -441,7 +458,8 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   root.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.cv-ui') || sketcher.active) return;
     if (e.target.closest('[contenteditable="plaintext-only"]')) return; // a name you're typing
-    if (typing && e.button !== 1 && typing.v.el.contains(e.target) && !e.target.closest('.cv-note-head')) return; // you're in that text
+    const mine = typing && e.button !== 1 && typing.v.el.contains(e.target) && !e.target.closest('.cv-note-head'), again = mine && e.button === 0 && bare() && typing.id;
+    if (mine && !again) return; // you're in that text
     if (document.activeElement !== document.body && root.contains(document.activeElement)) document.activeElement.blur();
     stopTyping(); glide = null; clearTimeout(linkT);
     const [x, y] = at(e.clientX, e.clientY), base = doc, p = { sx: e.clientX, sy: e.clientY, x, y, base };
@@ -452,6 +470,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
     else if (tool === 'arrow' || tool === 'line') { const from = M.itemAt(doc, x, y, { r: near() }); arrowFrom(p, from ? { id: from } : { x, y }, tool === 'arrow' ? 'end' : 'none', tool === 'arrow'); }
     else if (['rect', 'ellipse', 'frame', 'text'].includes(tool)) boxDown(p, tool);
     else selectDown(e, p);
+    if (again && act?.kind === 'press') { const { up } = act; act.up = (ev) => { up(ev); if (!ev.shiftKey) type(again, { made: true }); }; } // a new shape: drag it like any other, or click and write
     if (!act) return;
     root.setPointerCapture(e.pointerId); act.pointer = e.pointerId; if (act.kind === 'erase') act.move(e); cursor(); draw();
   });
@@ -531,7 +550,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
         if (kind === 'text') { doc = p.base; return newText(big ? x : p.x, big ? y : p.y, { w: big ? Math.max(40, w) : 0, before: p.base }); }
         const [dw, dh] = kind === 'frame' ? [560, 380] : kind === 'ellipse' ? [130, 130] : [170, 110];
         doc = big ? put(make(x, y, Math.max(12, w), Math.max(12, h))) : put(make(p.x - dw / 2, p.y - dh / 2, dw, dh)); sel = new Set([id]); commit(p.base);
-        if (kind === 'frame') nameFrame(id);
+        if (kind === 'frame') nameFrame(id); else type(id, { made: true });
       } };
   }
   /* arrows */
@@ -607,7 +626,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
 
   bar.addEventListener('mousedown', (e) => e.preventDefault()); opts.addEventListener('mousedown', (e) => e.preventDefault());
   bar.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.pen) setPen(+b.dataset.pen); else setTool(b.dataset.t === tool ? 'select' : b.dataset.t); });
-  opts.addEventListener('click', (e) => { const b = e.target.closest('[data-o]'); if (b) option(b.dataset.o); });
+  opts.addEventListener('click', (e) => { const b = e.target.closest('[data-o]'); if (!b) return; const id = bare() && typing.id; stopTyping(); option(b.dataset.o); if (id && item(id)) type(id, { made: true }); });
 
   root.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.cv-ui')) return; if (typing && typing.v.el.contains(e.target)) return editorMenu(e);
@@ -749,7 +768,7 @@ export function createCanvas({ root, api, sketcher, flash, popups, noteExists, n
   }
 
   return {
-    get isOpen() { return !!name; }, get name() { return name; }, open, close, flush, key, addText, noteChanged, notesChanged, print, fit, stopTyping,
+    get isOpen() { return !!name; }, get name() { return name; }, open, close, flush, save, key, addText, noteChanged, notesChanged, print, fit, stopTyping,
     isTyping: () => !!typing, holds: (el) => !!typing?.v.el.contains(el), dropNote(n, x, y) { if (x === undefined) return addNote(n); const [a, b] = at(x, y); addNote(n, a, b); },
     get pending() { return !!saveT; },
     renamed(n) { if (!name) return; name = title.value = n; rememberCam(); }, // (from the page with all canvases)

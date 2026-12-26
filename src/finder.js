@@ -1,5 +1,6 @@
-// Ctrl+K: one quiet search bar in the middle of the window. Matching notes appear under it as you type
-// (by name first, then by what's written inside). ↑ ↓ to pick, Enter to open, Esc to close.
+// Ctrl+K: one quiet search bar in the middle of the window, with what you edited last under it. Matching notes appear
+// as you type (by name first, then by what's written inside). ↑ ↓ to pick, Enter to open, Esc to close.
+import { inWords } from './when.js';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // where the letters of q appear in s, in order (fuzzy), or null
@@ -47,22 +48,28 @@ const markSnip = (snip, w) => {
   return i < 0 ? esc(snip) : esc(snip.slice(0, i)) + `<b>${esc(snip.slice(i, i + w.length))}</b>` + esc(snip.slice(i + w.length));
 };
 
+// nothing typed yet: what you edited last, the newest first. The first one that isn't open already is picked, so
+// Ctrl+K, Enter goes back to it
+export function lastEdited(all, isOpen, now = new Date(), n = 7) {
+  const items = [...all].sort((a, b) => b.mtime - a.mtime).slice(0, n).map((it) => ({ name: it.name, canvas: it.canvas, at: it.mtime > 0 ? inWords(new Date(it.mtime), now) : '' }));
+  return { items, sel: Math.max(0, items.findIndex((it) => !isOpen(it))) };
+}
+
 // show({ hint, then }): the same bar to pick a note for something (a canvas), or make a new one
 export function createFinder({ el, input, list, getNotes, getCanvases = () => [], isOpen, open, onClose }) {
   let items = [], sel = 0, shown = false, ask = null;
 
   function render() {
-    const q = input.value.trim().toLowerCase();
-    if (!q && !ask) { items = []; list.innerHTML = ''; list.classList.remove('on'); return; }
-    const from = ask ? getNotes() : [...getNotes(), ...getCanvases()];
-    items = q ? from.map((n) => score(n, q)).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, 7)
-      : [...from].sort((a, b) => b.mtime - a.mtime).slice(0, 7).map((n) => ({ name: n.name })); // nothing typed: the latest
+    const q = input.value.trim().toLowerCase(), from = ask ? getNotes() : [...getNotes(), ...getCanvases()];
+    if (q) items = from.map((n) => score(n, q)).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, 7);
+    else ({ items, sel } = lastEdited(from, ask ? () => false : isOpen));
+    if (!q && !items.length) { list.innerHTML = ''; list.classList.remove('on'); return; }
     const typed = input.value.trim();
     if (ask && q && !items.some((it) => it.name.toLowerCase() === q)) items.push({ name: typed, isNew: true });
     sel = Math.min(sel, Math.max(0, items.length - 1));
     list.innerHTML = items.length
-      ? items.map((it, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}${!ask && isOpen(it) ? ' cur' : ''}">`
-        + `<span class="fn">${it.isNew ? '＋ ' : ''}${mark(it.name, it.hit)}${it.canvas ? '<em>canvas</em>' : it.isNew ? '<em>new note</em>' : ''}</span>${it.snip ? `<span class="fs">${markSnip(it.snip, it.q)}</span>` : ''}</div>`).join('')
+      ? items.map((it, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}${!ask && isOpen(it) ? ' cur' : ''}${it.at ? ' late' : ''}">`
+        + `<span class="fn">${it.isNew ? '＋ ' : ''}${mark(it.name, it.hit)}${it.canvas ? '<em>canvas</em>' : it.isNew ? '<em>new note</em>' : ''}</span>${it.snip ? `<span class="fs">${markSnip(it.snip, it.q)}</span>` : ''}${it.at ? `<span class="fa">${it.at}</span>` : ''}</div>`).join('')
       : '<p class="none">No notes match</p>';
     list.classList.add('on');
   }
@@ -98,7 +105,7 @@ export function createFinder({ el, input, list, getNotes, getCanvases = () => []
     else if (e.key === 'Enter') { e.preventDefault(); pick(sel); }
   });
   list.addEventListener('mousedown', (e) => { const d = e.target.closest('[data-i]'); if (d) { e.preventDefault(); pick(+d.dataset.i); } });
-  list.addEventListener('mousemove', (e) => { const d = e.target.closest('[data-i]'); if (d && +d.dataset.i !== sel) { sel = +d.dataset.i; paintSel(); } });
+  list.addEventListener('mousemove', (e) => { if (!e.movementX && !e.movementY) return; /* (the list came up under a mouse that lies still) */ const d = e.target.closest('[data-i]'); if (d && +d.dataset.i !== sel) { sel = +d.dataset.i; paintSel(); } });
   // clicking anywhere else closes it
   addEventListener('mousedown', (e) => { if (shown && !el.contains(e.target)) hide(); });
 

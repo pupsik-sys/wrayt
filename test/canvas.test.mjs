@@ -54,7 +54,8 @@ test('a box is as big as its words, a note window as high as its note, a shape a
   assert.deepEqual(M.hug(t, [50, 29], { x: 2000, y: 1000 }), { w: 1000, h: 580, x: 1000, y: 420 }); // (pulled at the top left corner)
   const n = { id: 'n', kind: 'note', note: 'N', x: 0, y: 0, w: 840, h: 200, size: 2 };
   assert.equal(M.hug(n, [0, 300]), null); assert.deepEqual(M.hug({ ...n, fit: true }, [0, 300]), { h: 600 }); assert.deepEqual(M.hug({ ...n, fit: true }, [0, 3000]), { h: 1440 });
-  assert.equal(M.hug(box('s', 0, 0), [0, 40]), null); assert.deepEqual(M.hug(box('s', 0, 0), [0, 70], { y: 50 }), { h: 70, y: -20 });
+  const s = box('s', 0, 0); assert.equal(M.hug(s, [0, 40]), null); assert.deepEqual(M.hug(s, [0, 70], { y: 50 }), { w: s.w, h: 70, y: -20 });
+  assert.deepEqual(M.hug(s, [s.w + 30, 10]), { w: s.w + 30, h: s.h }); // a long word makes a shape wider, never smaller
 });
 
 test('an empty file is an empty canvas; a broken one throws instead of looking empty', () => {

@@ -38,11 +38,10 @@
     <div id="dropTop" class="drop-zone">↑ Drop here to move out</div>
     <div id="notes" class="notes"></div>
     <div class="item muted" id="newNote">+ New note</div>
-    <div class="label cv-lbl hidden" id="canvasLabel">Canvases</div>
-    <div id="canvases" class="canvases"></div>
-    <div class="item muted all-cv hidden" id="allCanvases" title="See them all on one page (Ctrl+J)"><span>All canvases</span><em id="canvasCount"></em></div>
-    <div class="item muted" id="newCanvas">+ New canvas</div>
-    <div class="item muted all-cv hidden" id="openCatch" title="The thoughts from your phone (Ctrl+T)"><span>Catch</span><em id="catchCount"></em></div>
+    <div class="places">
+      <div class="item muted" id="openCanvases" title="All your canvases on one page (Ctrl+J)"><span>Canvases</span><em id="canvasCount"></em></div>
+      <div class="item muted hidden" id="openCatch" title="The thoughts from your phone (Ctrl+T)"><span>Catch</span><em id="catchCount"></em></div>
+    </div>
   </aside>
 
   <!-- writing page -->
@@ -95,7 +94,7 @@
         <button id="tglDot" class="toggle" role="switch"><i></i></button>
       </div>
       <div class="set-row">
-        <div><div class="set-name">Elastic stars</div><div class="set-sub">Universe: linked stars follow along, you can fling them</div></div>
+        <div><div class="set-name">Elastic stars</div><div class="set-sub">Universe: linked stars follow the one you drag. Off: only that star moves</div></div>
         <button id="tglElastic" class="toggle" role="switch"><i></i></button>
       </div>
       <div class="set-row">
@@ -138,7 +137,7 @@
         <div class="kb-row"><span>Picture to the side / in a row</span><span class="kb"><em>⇤ ⇥ on the picture, or drag onto another</em></span></div>
         <div class="kb-group">Notes</div>
         <div class="kb-row"><span>New note</span><span class="kb"><kbd>Ctrl</kbd><kbd>N</kbd></span></div>
-        <div class="kb-row"><span>Search notes</span><span class="kb"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
+        <div class="kb-row"><span>Last edited notes, search</span><span class="kb"><kbd>Ctrl</kbd><kbd>K</kbd></span></div>
         <div class="kb-row"><span>Select all in a block (again: whole note)</span><span class="kb"><kbd>Ctrl</kbd><kbd>A</kbd></span></div>
         <div class="kb-row"><span>Stop typing, just read</span><span class="kb"><kbd>Esc</kbd></span></div>
         <div class="kb-row"><span>Glide up / down while reading</span><span class="kb"><kbd>↑</kbd><span class="kb-sep">/</span><kbd>↓</kbd></span></div>

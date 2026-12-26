@@ -263,9 +263,7 @@ function renderList() {
       + (kids.length && !closed ? kids.map((k) => row(k, depth + 1)).join('') : '');
   };
   $('notes').innerHTML = topLevel().map((n) => row(n, 0)).join('');
-  $('canvasLabel').classList.toggle('hidden', !canvases.length);
-  $('canvases').innerHTML = Groups.lately(settings.recentCanvases, canvases).map((c) => `<div class="item${canvas?.name === c.name ? ' active' : ''}" data-canvas="${esc(c.name)}"><i class="grid"></i><span class="nm">${esc(c.name)}</span></div>`).join('');
-  $('allCanvases').classList.toggle('hidden', !canvases.length); $('canvasCount').textContent = canvases.length;
+  $('openCanvases').classList.toggle('active', !!canvas?.isOpen); $('canvasCount').textContent = canvases.length || '';
   boards?.refresh();
   catchRow();
 }
@@ -568,7 +566,7 @@ function ensureNote(name) {
   if (!key || notes.some((n) => nameKey(n.name) === key)) return Promise.resolve(null);
   if (!making.has(key)) making.set(key, (async () => {
     try {
-      await save();
+      await (canvasOn() ? canvas.save() : save()); // (on a canvas: you go on writing in the same text)
       const made = await api.create(name.trim());
       await refresh();
       ed().view.dispatch(ed().state.tr); // link turns from dashed to glowing
@@ -760,10 +758,10 @@ function closeUniverse() { $('uni').classList.remove('on'); uni.stop(); }
 $('backBtn').addEventListener('click', closeUniverse);
 $('fitBtn').addEventListener('click', () => uni.center());
 
-/* ---------- Ctrl+K: search bar ---------- */
+/* ---------- Ctrl+K: last edited, and search ---------- */
 const finder = createFinder({
   el: $('finder'), input: $('findIn'), list: $('findList'),
-  getNotes: () => notes, getCanvases: () => canvases.map((c) => ({ name: c.name, canvas: true, text: (c.plain = c.of === c.text ? c.plain : plainText(c.of = c.text)) })),
+  getNotes: () => notes, getCanvases: () => canvases.map((c) => ({ name: c.name, canvas: true, mtime: c.mtime, text: (c.plain = c.of === c.text ? c.plain : plainText(c.of = c.text)) })),
   isOpen: (it) => (it.canvas ? canvas.name === it.name : current === it.name),
   open: (it) => (it.canvas ? openCanvas(it.name) : openNote(it.name)),
   onClose: () => { if (boards.isOpen()) boards.focus(); else if (!$('uni').classList.contains('on') && !canvasOn()) editor.view.focus(); },
@@ -855,14 +853,7 @@ async function newCanvas(group = null) { // (in one of your groups, or in none, 
   await refresh();
   side.classList.remove('open'); openCanvas(name, { rename: true });
 }
-$('newCanvas').addEventListener('click', () => newCanvas());
-$('allCanvases').addEventListener('click', () => boards.open());
-$('canvases').addEventListener('click', (e) => { const d = e.target.closest('[data-canvas]'); if (d) openCanvas(d.dataset.canvas); });
-$('canvases').addEventListener('contextmenu', (e) => {
-  const d = e.target.closest('[data-canvas]'); if (!d) return;
-  e.preventDefault(); const name = d.dataset.canvas;
-  showMenu(e.clientX, e.clientY, name, [{ label: 'Export as PDF', run: () => exportCanvas(name) }, { label: 'Move to Recycle Bin', run: () => trashCanvas(name) }]);
-});
+$('openCanvases').addEventListener('click', () => boards.open());
 
 /* ---------- Ctrl+J: all canvases on one page ---------- */
 const boards = createBoards({

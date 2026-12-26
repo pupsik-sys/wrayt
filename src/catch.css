@@ -36,7 +36,6 @@
 .ct-phone{display:none}
 #catch.mine .ct-phone{display:block}
 /* the sidebar's row */
-#openCatch{margin-top:8px;border-radius:0 0 9px 9px;border-top:1px solid rgba(255,255,255,.07);padding-top:12px}
 #openCatch em{display:inline-flex;align-items:center;gap:7px}
 #openCatch.new{color:#fff}
 #openCatch.new em{color:rgba(255,255,255,.75)}

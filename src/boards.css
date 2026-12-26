@@ -68,7 +68,5 @@ input.bd-in.bd-gname{width:auto;min-width:120px;field-sizing:content;text-transf
 .bd-ghost span{display:block;padding:5px 10px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 12px Inter;color:#fff}
 
 /* the sidebar's short list */
-.all-cv{justify-content:space-between}
-.all-cv em{font-style:normal;font-size:12px;color:rgba(255,255,255,.28)}
 @media (prefers-reduced-motion:reduce){#boards,#boards.on,#boards.going:not(.on),.bd-pic,.bd-pic canvas{transition-duration:0s;transform:none}.bd-card:hover .bd-pic{transform:none}}
 @media print{#boards{display:none!important}}
